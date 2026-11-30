@@ -862,6 +862,12 @@ ZtPhraseList *zt_engine_user_phrases(const ZtEngine *engine);
 // `engine` is a live handle.
 ZtPhraseList *zt_engine_learned_entries(const ZtEngine *engine);
 
+// How many user phrases and learned words there are (the settings' counts), without copying the lists.
+//
+// # Safety
+// `engine` is a live handle; `phrases` and `learned` are NULL or writable.
+void zt_engine_word_counts(const ZtEngine *engine, size_t *phrases, size_t *learned);
+
 // Words excluded from learning.
 //
 // # Safety

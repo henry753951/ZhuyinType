@@ -47,7 +47,7 @@ struct AnalyticsPane: View {
 
     private func countWords() {
         guard let engine = model.engine else { return }
-        words = (engine.userPhrases().count, engine.learnedEntries().count)
+        words = engine.wordCounts()
     }
 
     @ViewBuilder

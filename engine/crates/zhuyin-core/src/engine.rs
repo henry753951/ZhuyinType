@@ -1261,6 +1261,12 @@ impl Engine {
         (if entry.recalled { 0.0 } else { self.model.score(entry.word_id, history, unigram) }) + adjustment
     }
 
+    /// How many user phrases there are, without listing them.
+    #[must_use]
+    pub fn user_phrase_count(&self) -> usize {
+        self.lock().phrases.len()
+    }
+
     /// Every user phrase, sorted.
     #[must_use]
     pub fn user_phrases(&self) -> Vec<PhraseKey> {

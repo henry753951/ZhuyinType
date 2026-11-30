@@ -142,6 +142,49 @@ enum SettingsLinksSelfTest {
                        "remembered pages of earlier versions")
         }
 
+        test("settings window: closing it lets its pages and the word lists go") {
+            _ = NSApplication.shared
+            let saved = (Preferences.shared, SettingsWindowController.isPreview)
+            Preferences.shared = Preferences(defaults: MemorySettingsStorage())
+            SettingsWindowController.isPreview = false
+            defer { (Preferences.shared, SettingsWindowController.isPreview) = saved }
+            let controller = SettingsWindowController.shared
+            controller.discardWindow()
+            let before = ProcessMetrics.sample().footprintBytes
+            weak var closed: NSWindow?
+            var pages: [Weak] = []
+            var open: UInt64?
+            autoreleasepool {
+                let window = controller.makeWindow(pane: .intro)
+                window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+                window.alphaValue = 0
+                window.orderFrontRegardless()
+                for pane in SettingsPane.allCases {
+                    controller.select(pane)
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+                }
+                open = ProcessMetrics.sample().footprintBytes
+                pages = controller.builtPages.map { Weak($0) }
+                closed = window
+                window.close()
+            }
+            try expect(pages.count == SettingsPane.allCases.count, "built \(pages.count) pages")
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
+            let after = ProcessMetrics.sample().footprintBytes
+            let mb = { (bytes: UInt64?) in String(format: "%.0f MB", Double(bytes ?? 0) / 1_048_576) }
+            print("    settings window footprint: before \(mb(before)), all pages open \(mb(open)), closed \(mb(after))")
+            try expect(pages.allSatisfy { $0.value == nil },
+                       "\(pages.filter { $0.value != nil }.count) pages kept after closing")
+            try expect(closed == nil && controller.visibleWindow == nil, "window kept after closing")
+            try expect(controller.model.learned.list.items.isEmpty && !controller.model.listsLoaded,
+                       "word lists kept after closing")
+            // Reopening builds it again, on the last page.
+            let again = controller.makeWindow(pane: .words)
+            try expect(controller.isShowing(.words) && controller.model.listsLoaded, "reopened window")
+            again.close()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        }
+
         test("settings links: following a link shows its page, scrolls and focuses its row") {
             _ = NSApplication.shared
             let saved = (Preferences.shared, SettingsWindowController.isPreview)
@@ -171,4 +214,10 @@ enum SettingsLinksSelfTest {
             }
         }
     }
+}
+
+/// A reference the self-tests watch go away.
+private struct Weak {
+    weak var value: AnyObject?
+    init(_ value: AnyObject) { self.value = value }
 }

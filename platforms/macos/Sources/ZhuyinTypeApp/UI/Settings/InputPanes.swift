@@ -218,6 +218,7 @@ struct WordsPane: View {
 
     private func count() {
         guard let engine = model.engine else { return }
-        counts = (engine.learnedEntries().count, engine.userPhrases().count)
+        let words = engine.wordCounts()
+        counts = (words.learned, words.phrases)
     }
 }
