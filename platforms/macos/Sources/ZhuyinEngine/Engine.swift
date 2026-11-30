@@ -122,6 +122,14 @@ public final class Engine: @unchecked Sendable {
         phrases(zt_engine_user_phrases(handle)).map { ($0.reading, $0.word) }
     }
 
+    /// How many user phrases and learned words there are, without copying the lists.
+    public func wordCounts() -> (phrases: Int, learned: Int) {
+        var phrases = 0
+        var learned = 0
+        zt_engine_word_counts(handle, &phrases, &learned)
+        return (phrases, learned)
+    }
+
     public func learnedEntries() -> [(reading: String, word: String, count: Double)] {
         phrases(zt_engine_learned_entries(handle))
     }

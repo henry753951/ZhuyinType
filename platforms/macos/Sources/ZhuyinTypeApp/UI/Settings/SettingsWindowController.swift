@@ -25,12 +25,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     /// Shows the window, at `place` when given (otherwise where it was).
     func show(_ place: SettingsPlace? = nil) {
         UsageStatsStore.shared.saveIfNeeded()
+        let built = self.window != nil
         let window = self.window ?? makeWindow()
         if let place { open(place) }
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        model.reloadLists()
+        // A new window read the lists as it was built.
+        if built { model.reloadLists() }
         WizardWindowController.shared.showOnFirstUse()
     }
 
@@ -70,6 +72,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
             self.paneChanged(self.pane)
         }
         split.select(pane ?? SettingsPane.lastSelected)
+        model.reloadLists()
         self.window = window
         self.split = split
         return window
@@ -114,11 +117,35 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     var visibleWindow: NSWindow? { window?.isVisible == true ? window : nil }
 
     func windowWillClose(_ notification: Notification) {
-        guard !Self.isPreview, !Headless.isActive else { return }
+        guard !Self.isPreview else { return }
+        // Its pages go with it: the input method runs for days, and the pages' views and the word lists would
+        // otherwise stay in memory after one look at the settings (`show` builds them again, on the same page).
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window?.isVisible != true else { return }
+            self.releaseWindow()
+        }
+        guard !Headless.isActive else { return }
         // The wizard may still be open over it; the app stays in front for it.
         if WizardWindowController.shared.isOpen { return }
         NSApp.setActivationPolicy(.accessory)
     }
+
+    /// Forgets the closed window, its pages and the word lists.
+    private func releaseWindow() {
+        window?.delegate = nil
+        window?.toolbar = nil
+        window?.contentViewController = nil
+        window = nil
+        split = nil
+        subpageObserver = nil
+        HoverState.shared.clear()
+        model.unloadLists()
+        // Hand the freed pages back after the views' autorelease pools drain, so the footprint drops too.
+        DispatchQueue.main.async { malloc_zone_pressure_relief(nil, 0) }
+    }
+
+    /// The pages built so far (the self-tests check they go with the window).
+    var builtPages: [NSViewController] { split?.detail.builtPages ?? [] }
 
     // MARK: Toolbar search, for the word lists
 
@@ -173,8 +200,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
 /// Shared state for the panes: the engine and the list controllers, which outlive pane switches.
 final class SettingsModel: ObservableObject {
     @Published var engine: Engine? {
-        didSet { reloadLists() }
+        // The engine is set at launch; the lists wait for the window.
+        didSet { if listsLoaded || SettingsWindowController.isPreview || Headless.isActive { reloadLists() } }
     }
+    /// Whether the word lists are read: from the window's showing until it closes.
+    private(set) var listsLoaded = false
     lazy var phrases = PhraseListController(model: self)
     lazy var learned = LearnedListController(model: self)
     lazy var apps = AppListController()
@@ -208,10 +238,20 @@ final class SettingsModel: ObservableObject {
     deinit { correctionObserver.map(NotificationCenter.default.removeObserver) }
 
     func reloadLists() {
+        listsLoaded = true
         phrases.reload()
         learned.reload()
         apps.reload()
         reloadCorrections()
+    }
+
+    /// Lets the lists go when the window closes (every learned word is a row).
+    func unloadLists() {
+        listsLoaded = false
+        for list in [phrases.list, learned.list, apps.list] {
+            list.query = ""
+            list.set([])
+        }
     }
 
     func reloadCorrections() {
@@ -325,7 +365,7 @@ enum SettingsPane: String, CaseIterable {
 final class SettingsSplitViewController: NSSplitViewController {
     var onSelect: ((SettingsPane) -> Void)?
     private let sidebar = SettingsSidebarViewController()
-    private let detail = SettingsDetailViewController()
+    let detail = SettingsDetailViewController()
 
     init(model: SettingsModel) {
         detail.model = model
@@ -485,6 +525,7 @@ final class SettingsDetailViewController: NSViewController {
     var model: SettingsModel!
     private var controllers: [SettingsPane: NSViewController] = [:]
     private var current: NSViewController?
+    var builtPages: [NSViewController] { Array(controllers.values) }
 
     override func loadView() { view = NSView() }
 

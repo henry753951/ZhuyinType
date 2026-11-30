@@ -52,7 +52,10 @@ enum ControllerCoreSelfTest {
         }
         var failures = 0
         var cases = 0
+        // ZHUYIN_SELF_TEST_ONLY=text runs only the tests whose name contains it.
+        let only = ProcessInfo.processInfo.environment["ZHUYIN_SELF_TEST_ONLY"]
         func test(_ name: String, _ check: () throws -> Void) {
+            if let only, !only.isEmpty, !name.contains(only) { return }
             cases += 1
             do { try check(); print("PASS \(name)") }
             catch { failures += 1; print("FAIL \(name): \(error)") }

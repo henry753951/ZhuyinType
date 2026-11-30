@@ -241,6 +241,9 @@ fn personal_data_round_trip() {
         assert_eq!((*list).count, 1);
         assert_eq!(CStr::from_ptr((*(*list).items).word).to_str().unwrap(), "郝好");
         zt_phrase_list_free(list);
+        let (mut phrases, mut learned) = (0, usize::MAX);
+        zt_engine_word_counts(engine, &raw mut phrases, &raw mut learned);
+        assert_eq!((phrases, learned), (1, 0));
         let readings = zt_engine_readings(engine, CString::new("你").unwrap().as_ptr());
         assert_eq!((*readings).count, 1);
         zt_string_list_free(readings);

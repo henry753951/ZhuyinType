@@ -65,6 +65,10 @@ final class WizardWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         model = nil
-        DispatchQueue.main.async { self.returnToSettings() }
+        DispatchQueue.main.async {
+            // Its views (and the practice field's composer) go with it; `show` builds them again.
+            if self.window?.isVisible != true { self.window?.contentViewController = nil }
+            self.returnToSettings()
+        }
     }
 }

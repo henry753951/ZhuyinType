@@ -354,6 +354,24 @@ pub unsafe extern "C" fn zt_engine_learned_entries(engine: *const ZtEngine) -> *
     phrase_list(engine.learned_entries().into_iter().map(|(p, count)| (p.reading, p.word, count)))
 }
 
+/// How many user phrases and learned words there are (the settings' counts), without copying the lists.
+///
+/// # Safety
+/// `engine` is a live handle; `phrases` and `learned` are NULL or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zt_engine_word_counts(engine: *const ZtEngine, phrases: *mut usize, learned: *mut usize) {
+    // SAFETY: live handle.
+    let Some(engine) = (unsafe { engine_ref(engine) }) else { return };
+    if !phrases.is_null() {
+        // SAFETY: writable when not NULL.
+        unsafe { *phrases = engine.user_phrase_count() };
+    }
+    if !learned.is_null() {
+        // SAFETY: writable when not NULL.
+        unsafe { *learned = engine.learned_entries().len() };
+    }
+}
+
 /// Words excluded from learning.
 ///
 /// # Safety
