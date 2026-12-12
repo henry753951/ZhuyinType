@@ -186,7 +186,7 @@ pub unsafe extern "C" fn zt_engine_free(engine: *mut ZtEngine) {
 }
 
 /// # Safety
-/// `engine` is a live handle.
+/// `engine` is a live handle or NULL.
 pub(crate) unsafe fn engine_ref<'a>(engine: *const ZtEngine) -> Option<&'a Engine> {
     // SAFETY: the caller passes a live handle or NULL.
     unsafe { engine.as_ref() }.map(|e| &*e.engine)
@@ -226,6 +226,16 @@ pub unsafe extern "C" fn zt_engine_set_reading_channel_enabled(engine: *const Zt
     if let Some(engine) = unsafe { engine_ref(engine) } {
         engine.set_reading_channel_enabled(on);
     }
+}
+
+/// Whether both the encyclopedic and chat bigrams loaded as a mixture.
+///
+/// # Safety
+/// `engine` is a live handle or NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zt_engine_has_complete_language_models(engine: *const ZtEngine) -> bool {
+    // SAFETY: the caller supplies a live handle or NULL.
+    unsafe { engine_ref(engine) }.is_some_and(Engine::has_complete_language_models)
 }
 
 /// Whether the reading channel is loaded (`ZtEngineConfig.reading_channel`) and on.
@@ -534,5 +544,34 @@ pub unsafe extern "C" fn zt_engine_import_personal_data(
             unsafe { set_error(error, &e.to_string()) };
             -1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn complete_language_models_requires_both_loaded_bigrams() {
+        let root = std::env::temp_dir().join(format!("zt-ffi-models-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let damaged = root.join("damaged");
+        fs::create_dir(&damaged).unwrap();
+        fs::write(damaged.join("lm.bin"), b"ZTLM").unwrap();
+        fs::write(root.join("unigram.tsv"), "八\t-1\n").unwrap();
+        fs::write(root.join("bigram.tsv"), "<s>\t八\t-1\n").unwrap();
+        fs::write(root.join("backoff.tsv"), "<s>\t-1\n").unwrap();
+        let complete = |model: &Path, chat: &Path| {
+            let config = EngineConfig { chat_model_directory: Some(chat.to_owned()), ..EngineConfig::default() };
+            let engine =
+                ZtEngine { engine: Arc::new(Engine::from_text("ㄅㄚ\t八\t-1\n", None, Some(model), config)) };
+            // SAFETY: the stack handle lives through this read-only query.
+            unsafe { zt_engine_has_complete_language_models(&raw const engine) }
+        };
+        assert!(complete(&root, &root));
+        assert!(!complete(&root, &damaged));
+        assert!(!complete(&damaged, &root));
+        fs::remove_dir_all(root).unwrap();
     }
 }

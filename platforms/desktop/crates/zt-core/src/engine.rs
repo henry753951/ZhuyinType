@@ -405,6 +405,7 @@ impl EngineSession {
         // As the macOS app: punctuation is full width until the user switches it.
         composer.set_punctuation_width(PunctuationWidth::Full);
         Self::configure(&mut composer, &engine, &self.values);
+        Self::configure_english(&mut composer, &self.values);
         composer.set_learning_suspended(self.learning_suspended);
         crate::models::attach(
             &mut composer,
@@ -419,9 +420,24 @@ impl EngineSession {
         self.refresh();
     }
 
+    fn configure_english(composer: &mut Composer, values: &Values) {
+        let names = values
+            .string("englishNames")
+            .split(|c: char| c.is_whitespace() || c == ',' || c == '，')
+            .filter(|name| !name.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        composer.set_english_names(&names);
+        if values.bool("automaticEnglish", true) {
+            composer.set_english_lookup(Some(Box::new(crate::english::contains)));
+        } else {
+            composer.set_english_lookup(None);
+        }
+    }
+
     fn configure(composer: &mut Composer, engine: &Engine, values: &Values) {
         composer.set_options(values.options());
-        composer.set_associated_phrases(values.bool("nextWordSuggestions", false));
+        composer.set_associated_phrases(false);
         engine.set_fuzzy_sounds(values.fuzzy());
         engine.set_reading_channel_enabled(values.bool("readingChannel", true));
         if !values.bool("usesPrecedingText", true) {
@@ -740,8 +756,13 @@ impl EngineSession {
             validate(key, value)?;
             next.0.insert(key.clone(), value.clone());
         }
+        let english_changed = self.values.bool("automaticEnglish", true) != next.bool("automaticEnglish", true)
+            || self.values.string("englishNames") != next.string("englishNames");
         self.values = next;
         if let Some(open) = &mut self.open {
+            if english_changed {
+                Self::configure_english(&mut open.composer, &self.values);
+            }
             Self::configure(&mut open.composer, &open.engine, &self.values);
         }
         self.refresh();
@@ -760,9 +781,15 @@ impl EngineSession {
     /// # Errors
     /// When no engine is open or the text contains NUL.
     pub fn set_preceding_text(&mut self, text: &str) -> Result<()> {
+        self.set_context(text, false)
+    }
+
+    /// A single Return separates chat messages for neural models while continuing the word history.
+    pub(crate) fn set_context(&mut self, text: &str, sent: bool) -> Result<()> {
         ensure!(valid_text(text), "前文不是有效文字。");
         let uses = !self.learning_suspended && self.values.bool("usesPrecedingText", true);
-        self.require()?.composer.set_preceding_text(if uses { text } else { "" });
+        let history = if sent { text.strip_suffix('\n').unwrap_or(text) } else { text };
+        self.require()?.composer.set_preceding_text(if uses { history } else { "" });
         self.model_context.set(if uses { text } else { "" });
         self.refresh();
         Ok(())

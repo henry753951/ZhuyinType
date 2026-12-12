@@ -187,6 +187,21 @@ public final class Composer {
         }
     }
 
+    public func setEnglishNames(_ names: [String]) {
+        names.joined(separator: "\n").withCString { zt_composer_set_english_names(handle, $0) }
+    }
+
+    public func setAutomaticEnglish(_ enabled: Bool) {
+        if !enabled {
+            zt_composer_set_english_lookup(handle, nil)
+            return
+        }
+        zt_composer_set_english_lookup(handle) { bytes, count in
+            guard let bytes, (2...40).contains(count) else { return false }
+            return EnglishWords.contains(String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self))
+        }
+    }
+
     // MARK: - Keys
 
     @discardableResult

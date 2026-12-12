@@ -522,11 +522,15 @@ impl Host {
         if let Some(caps_lock) = flag("capsLock") {
             controller.synchronize_caps_lock(caps_lock);
         }
-        if !self.secure && !controller.unlearned() && (op == "focus" || app.is_some() || before.is_some()) {
+        if op == "focus" || (!self.secure && !controller.unlearned() && (app.is_some() || before.is_some())) {
             if op == "focus" || app.is_some() {
-                self.client_app = app.unwrap_or_default();
+                self.client_app =
+                    if self.secure || controller.unlearned() { String::new() } else { app.unwrap_or_default() };
             }
-            controller.set_client(&self.client_app, before);
+            // The same app can own multiple documents. A context identifier is local to its
+            // connection, and concatenated components must not alias each other.
+            let scope = format!("{connection}:{}:{context}{}", context.len(), self.client_app);
+            controller.set_client(&scope, before);
         }
         let mut handled = false;
         let mut found = Vec::new();

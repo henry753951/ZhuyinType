@@ -34,8 +34,8 @@ private:
 };
 }
 int main(int argc, char **argv) {
-    // `associated`: only the 聯想詞 checks, against a host with them on (with-host.sh, ZT_HOST_ASSOCIATED=1).
-    const bool associatedOnly = argc > 1 && std::string_view(argv[1]) == "associated";
+    // A legacy setting must not show a list after Enter or interfere with automatic mixed typing.
+    const bool mixedUpgrade = argc > 1 && std::string_view(argv[1]) == "mixed-upgrade";
     // `picker`: only the 符號與 Emoji checks, in Fcitx's own list (a Wayland session).
     const bool pickerOnly = argc > 1 && std::string_view(argv[1]) == "picker";
     try {
@@ -65,35 +65,35 @@ int main(int argc, char **argv) {
             for(char c:s) if (!key(ic,static_cast<fcitx::KeySym>(c)))
                 throw std::runtime_error("key '" + std::string(1,c) + "' of \"" + std::string(s) + "\" was not accepted");
         };
-        if (associatedOnly) {
-            // 聯想詞 after a commit, in Fcitx's own list (a Wayland session): passive, with no key labels since the
-            // selection keys still type Zhuyin, and a label that says ↓ selects; ↓ enters and the labels appear.
+        if (mixedUpgrade) {
             setenv("ZT_FCITX_PANEL", "1", 1);
             Client c(instance.inputContextManager());
             activate(c);
-            const auto thanks = [&] {
-                type(c,"su3cl3"); CHECK(key(c,FcitxKey_Return)); CHECK(c.commits.back() == "你好");
-                const auto list = c.inputPanel().candidateList();
-                CHECK(list && list->size() == 3 && list->cursorIndex() < 0);
-                CHECK(list->candidate(0).text().toString() == "你" && list->label(0).toString().empty());
-                CHECK(c.inputPanel().auxUp().toString() == "聯想詞・按 ↓ 選擇");
-            };
-            thanks();
-            // 1 is ㄅ: it closes the list and starts a composition, as with no list.
-            CHECK(key(c,FcitxKey_1)); CHECK(c.preedit() == "ㄅ"); CHECK(!c.inputPanel().candidateList());
-            CHECK(key(c,FcitxKey_Escape)); CHECK(c.preedit().empty());
-            // A key the list leaves to the application closes it and reaches the application.
-            thanks();
-            CHECK(!key(c,FcitxKey_Left)); CHECK(!c.inputPanel().candidateList());
-            // ↓ enters: the first word highlighted, the keys labelled; 2 sends the second word.
-            thanks();
+            type(c,"su3cl3");
+            CHECK(key(c,FcitxKey_Return));
+            CHECK(c.commits == std::vector<std::string>{"你好"});
+            CHECK(c.preedit().empty() && !c.inputPanel().candidateList());
+            // No composition: the second Return belongs to the application.
+            CHECK(!key(c,FcitxKey_Return));
+            CHECK(c.commits.size() == 1);
+            type(c,"su3apisu3");
+            CHECK(c.preedit() == "你api你");
+            CHECK(key(c,FcitxKey_Return));
+            CHECK(c.commits.size() == 2 && c.commits.back() == "你api你");
+            CHECK(!c.inputPanel().candidateList());
+            // The ordinary list on an English spelling must offer the whole span, not the final letter.
+            type(c,"api");
             CHECK(key(c,FcitxKey_Down));
             const auto list = c.inputPanel().candidateList();
-            CHECK(list && list->cursorIndex() == 0 && list->label(1).toString() == "2. ");
-            CHECK(c.inputPanel().auxUp().toString() == "聯想詞");
-            CHECK(key(c,FcitxKey_2)); CHECK(c.commits.back() == "妳");
+            CHECK(list && list->size() >= 2);
+            CHECK(list->candidate(0).text().toString() == "api");
+            CHECK(list->candidate(1).text().toString() == "ㄇㄣㄛ");
+            CHECK(key(c,FcitxKey_2));
+            CHECK(c.preedit() == "ㄇㄣㄛ");
+            CHECK(key(c,FcitxKey_Return));
+            CHECK(c.commits.size() == 3 && c.commits.back() == "ㄇㄣㄛ");
             unsetenv("ZT_FCITX_PANEL");
-            std::cout << "PASS real host broker: 聯想詞 in Fcitx's list (passive, no key labels, ↓ then a key)\n";
+            std::cout << "PASS real host broker: automatic mixed typing, recovery and Enter after upgrade\n";
             return 0;
         }
         if (pickerOnly) {

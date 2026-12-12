@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import InputMethodKit
 import os
 import ZhuyinEngine
@@ -11,6 +12,12 @@ final class IMKTextClient: TextClient {
     var markedRange: NSRange { input.markedRange() }
     var selectedRange: NSRange { input.selectedRange() }
     var bundleIdentifier: String { input.bundleIdentifier() ?? "" }
+    // One query per adapter. Never retain a proxy, window title or document text in the session key.
+    private(set) lazy var contextIdentifier: String? = {
+        guard (input as? NSObjectProtocol)?.responds(to: #selector(IMKTextInput.uniqueClientIdentifierString)) == true
+        else { return nil }
+        return input.uniqueClientIdentifierString()
+    }()
     var windowLevel: NSWindow.Level {
         NSWindow.Level(rawValue: max(NSWindow.Level.popUpMenu.rawValue, Int(input.windowLevel()) + 1))
     }
@@ -96,6 +103,73 @@ final class IMKTextClient: TextClient {
     }
 }
 
+/// One IMK client can represent several windows. Only its focused window can receive held key events.
+struct PendingInput {
+    struct Key {
+        let keyCode: UInt16
+        let modifiers: NSEvent.ModifierFlags
+        let time: TimeInterval
+        let text: String
+    }
+    private var queues: [Int: [Key]] = [:]
+    private(set) var window = 0
+    var hasKeys: Bool { queues[window] != nil }
+    private var last: (code: UInt16, modifiers: NSEvent.ModifierFlags, time: TimeInterval, handled: Bool)?
+
+    mutating func focus(window number: Int, isPrivate: Bool) {
+        if isPrivate {
+            queues.removeAll()
+            last = nil
+        }
+        if window != max(0, number) {
+            last = nil
+            window = max(0, number)
+        }
+    }
+
+    /// A proxy can re-send a keyDown. Zero timestamps do not identify a physical key press.
+    func duplicate(_ event: NSEvent) -> Bool? {
+        guard event.timestamp > 0, let last, last.code == event.keyCode, last.time == event.timestamp,
+              last.modifiers == event.modifierFlags else { return nil }
+        return last.handled
+    }
+
+    mutating func record(_ event: NSEvent, handled: Bool) {
+        last = (event.keyCode, event.modifierFlags, event.timestamp, handled)
+    }
+
+    /// A plain Return confirms the pending composition. An app action (including a second Return)
+    /// cannot be replayed asynchronously. Its caller delivers the pending spelling before passing it on.
+    mutating func hold(_ event: NSEvent, isPrivate: Bool) -> Bool {
+        guard !isPrivate, queues.values.reduce(0, { $0 + $1.count }) < 64,
+              event.modifierFlags.isDisjoint(with: [.command, .control, .option, .capsLock]) else { return false }
+        let text: String
+        if KeyMapping.input(keyCode: event.keyCode, modifiers: event.modifierFlags) == .enter {
+            guard let last = queues[window]?.last, !last.text.isEmpty else { return false }
+            text = ""
+        } else {
+            guard let characters = event.characters, !characters.isEmpty,
+                  characters.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7f && $0.value < 0xf700 })
+            else { return false }
+            text = characters
+        }
+        queues[window, default: []].append(Key(keyCode: event.keyCode, modifiers: event.modifierFlags,
+                                              time: event.timestamp, text: text))
+        return true
+    }
+
+    mutating func take(isPrivate: Bool) -> [Key] {
+        if isPrivate { queues.removeAll() }
+        return queues.removeValue(forKey: window) ?? []
+    }
+
+    static func replay(_ keys: [Key], in core: ControllerCore) {
+        for key in keys where !core.keyDown(keyCode: key.keyCode, modifiers: key.modifiers, time: key.time) && !key.text.isEmpty {
+            core.client.insertText(key.text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+    }
+}
+
 @objc(ZhuyinInputController)
 final class ZhuyinInputController: IMKInputController {
     private static weak var activeController: ZhuyinInputController?
@@ -108,7 +182,8 @@ final class ZhuyinInputController: IMKInputController {
     /// The EngineHost generation `core` was built from.
     private var coreGeneration = 0
     /// Keys typed while the engine was still loading (after a launch or an update), replayed once it is ready.
-    private var bufferedKeys: [(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, time: TimeInterval, text: String)] = []
+    private var pending = PendingInput()
+    private var isPrivate: Bool { IsSecureEventInputEnabled() || QuickSettings.learningPaused }
     private var textClient: IMKTextClient?
     private var clientIdentity: ObjectIdentifier?
     private var observers: [NSObjectProtocol] = []
@@ -156,6 +231,7 @@ final class ZhuyinInputController: IMKInputController {
     }
 
     override func deactivateServer(_ sender: Any!) {
+        pending = PendingInput()
         core?.endSession()
         // Switching away is a natural moment to keep the statistics (written only if they changed).
         UsageStatsStore.shared.saveIfNeeded()
@@ -171,6 +247,7 @@ final class ZhuyinInputController: IMKInputController {
 
     override func commitComposition(_ sender: Any!) {
         // The client asks for this when the user clicks into the text or it moves the insertion point.
+        flushBufferedKeys()
         core?.closeSymbolPicker()
         core?.commit()
         core?.breakContext()
@@ -180,19 +257,36 @@ final class ZhuyinInputController: IMKInputController {
         }
     }
 
-    private var lastKeyDown: (keyCode: UInt16, timestamp: TimeInterval, handled: Bool)?
-    private static let keyLog = Logger(subsystem: "org.zhuyintype", category: "key")
-
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event else { return false }
         // The system may deliver the final Caps Lock flags after selecting its English input source.
         if event.type == .flagsChanged, !EngineHost.currentInputSourceIsOurs() { return false }
         guard bind(sender) else { return false }
         claimActive()
+        if event.type == .keyDown {
+            let privateInput = isPrivate
+            pending.focus(window: event.windowNumber, isPrivate: privateInput)
+            if let handled = pending.duplicate(event) { return handled }
+            let handled = handleKeyDown(event)
+            if !privateInput { pending.record(event, handled: handled) }
+            return handled
+        }
+        guard event.type == .flagsChanged else { return false }
+        if event.windowNumber > 0 {
+            pending.focus(window: event.windowNumber, isPrivate: isPrivate)
+            core?.noteWindow(pending.window)
+        } else if isPrivate { pending.focus(window: pending.window, isPrivate: true) }
+        return core?.flagsChanged(keyCode: event.keyCode, modifiers: event.modifierFlags,
+                                  physicallyDown: KeyMapping.systemModifierIsDown(keyCode: event.keyCode),
+                                  timestamp: event.timestamp) ?? false
+    }
+
+    private func handleKeyDown(_ event: NSEvent) -> Bool {
         replaceStaleCore()
         makeCoreIfReady()
         guard let core else {
-            if event.type == .keyDown, buffer(event) { return true }
+            let english = EngineHost.lastEnglishMode ?? Preferences.shared.startInEnglish
+            if EngineHost.isLoading, !english, pending.hold(event, isPrivate: isPrivate) { return true }
             flushBufferedKeys()
             if !loggedNotReady {
                 EngineHost.logger.info("Engine not ready; passing session keys through")
@@ -200,32 +294,12 @@ final class ZhuyinInputController: IMKInputController {
             }
             return false
         }
-        switch event.type {
-        case .keyDown:
-            // Some web-engine clients hand the same key event to the input method twice; the copy carries the
-            // original's timestamp, while a real repeat or a second press never does.
-            if let last = lastKeyDown, last.keyCode == event.keyCode, last.timestamp == event.timestamp {
-                Self.keyLog.debug("key \(event.keyCode) duplicate ignored")
-                return last.handled
-            }
-            if QuickSettingsPanel.shared.handle(keyCode: event.keyCode, modifiers: event.modifierFlags) {
-                lastKeyDown = (event.keyCode, event.timestamp, true)
-                return true
-            }
-            let handled = core.keyDown(keyCode: event.keyCode, modifiers: event.modifierFlags, time: event.timestamp)
-            lastKeyDown = (event.keyCode, event.timestamp, handled)
-            Self.keyLog.debug("key \(event.keyCode) t=\(event.timestamp) repeat=\(event.isARepeat) handled=\(handled)")
-            EngineHost.restartIfIdle()
-            Updater.shared.installIfIdle()
-            UpdateNotice.shared.typed()
-            return handled
-        case .flagsChanged:
-            return core.flagsChanged(keyCode: event.keyCode, modifiers: event.modifierFlags,
-                                     physicallyDown: KeyMapping.systemModifierIsDown(keyCode: event.keyCode),
-                                     timestamp: event.timestamp)
-        default:
-            return false
-        }
+        if QuickSettingsPanel.shared.handle(keyCode: event.keyCode, modifiers: event.modifierFlags) { return true }
+        let handled = core.keyDown(keyCode: event.keyCode, modifiers: event.modifierFlags, time: event.timestamp)
+        EngineHost.restartIfIdle()
+        Updater.shared.installIfIdle()
+        UpdateNotice.shared.typed()
+        return handled
     }
 
     override func menu() -> NSMenu! {
@@ -238,6 +312,9 @@ final class ZhuyinInputController: IMKInputController {
             entry.tag = item.rawValue
             entry.state = state.isOn(item) ? .on : .off
         }
+        let clear = menu.addItem(withTitle: QuickSettings.Link.clearContext.title,
+                                 action: #selector(clearContext(_:)), keyEquivalent: "")
+        clear.target = self
         if QuickSettings.openSymbols != nil {
             let symbols = menu.addItem(withTitle: QuickSettings.Link.symbols.title, action: #selector(openSymbols(_:)),
                                        keyEquivalent: "")
@@ -263,7 +340,8 @@ final class ZhuyinInputController: IMKInputController {
     }
 
     @objc private func openSettings(_ sender: Any?) { SettingsWindowController.shared.show() }
-    @objc private func openSymbols(_ sender: Any?) { QuickSettings.open(.symbols) }
+    @objc private func openSymbols(_ sender: Any?) { QuickSettings.openSymbols?() }
+    @objc private func clearContext(_ sender: Any?) { (Self.activeController ?? self).core?.clearRecentContext() }
 
     /// IMK hands menu actions a dictionary holding the item (`kIMKCommandMenuItemName`), or the item itself.
     @objc private func toggleQuickSetting(_ sender: Any?) {
@@ -313,6 +391,7 @@ final class ZhuyinInputController: IMKInputController {
         panel.state = { [weak self] in self?.quickState() ?? QuickSettings.State(english: false, halfWidth: false,
                                                                                  simplified: false, learningPaused: false) }
         panel.onToggle = { [weak self] in self?.toggle($0) }
+        panel.onClearContext = { [weak self] in self?.core?.clearRecentContext() }
         panel.show(caret: caret, windowLevel: client.windowLevel)
     }
     @objc private func openWords(_ sender: Any?) { SettingsWindowController.shared.show(SettingsPlace(.words)) }
@@ -328,7 +407,7 @@ final class ZhuyinInputController: IMKInputController {
         let identity = ObjectIdentifier(input as AnyObject)
         if identity != clientIdentity {
             // Held keys belong to the old client and must never reach the new one.
-            bufferedKeys.removeAll()
+            pending = PendingInput()
             core?.endSession() // Finish against the old client before replacing its adapter.
             core = nil
             textClient = IMKTextClient(input)
@@ -337,22 +416,10 @@ final class ZhuyinInputController: IMKInputController {
         return true
     }
 
-    /// Text keys typed while the engine loads are held (and swallowed) so they are not typed into the app as Latin
-    /// letters; anything with a modifier, and every key in English mode, still goes straight to the app.
-    private func buffer(_ event: NSEvent) -> Bool {
-        guard EngineHost.isLoading, EngineHost.lastEnglishMode != true, bufferedKeys.count < 64,
-              event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
-              let text = event.characters, !text.isEmpty,
-              text.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7f && $0.value < 0xf700 }) else { return false }
-        bufferedKeys.append((event.keyCode, event.modifierFlags, event.timestamp, text))
-        return true
-    }
-
-    /// The engine failed to load: give the held keys to the app as typed.
+    /// Do not let a shortcut, a send action or a failed load overtake text already typed.
     private func flushBufferedKeys() {
-        guard !bufferedKeys.isEmpty, !EngineHost.isLoading else { return }
-        for key in bufferedKeys { textClient?.insertText(key.text, replacementRange: NSRange(location: NSNotFound, length: 0)) }
-        bufferedKeys.removeAll()
+        let text = pending.take(isPrivate: isPrivate).map(\.text).joined()
+        if !text.isEmpty { textClient?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0)) }
     }
 
     /// After a reload, rebuild the core from the new engine and models once its composition is finished.
@@ -363,7 +430,12 @@ final class ZhuyinInputController: IMKInputController {
     }
 
     private func makeCoreIfReady() {
-        guard core == nil, let engine = EngineHost.engine, let textClient else { return }
+        if let core {
+            core.noteWindow(pending.window)
+            if pending.hasKeys { PendingInput.replay(pending.take(isPrivate: isPrivate), in: core) }
+            return
+        }
+        guard let engine = EngineHost.engine, let textClient else { return }
         coreGeneration = EngineHost.generation
         let preferences = Preferences.shared
         let core = ControllerCore(engine: engine, client: textClient, options: preferences.composerOptions,
@@ -417,18 +489,17 @@ final class ZhuyinInputController: IMKInputController {
                                   caret: caret, windowLevel: client.windowLevel)
         }
         refreshPreferences()
-        let held = bufferedKeys
-        bufferedKeys.removeAll()
-        for key in held where !core.keyDown(keyCode: key.keyCode, modifiers: key.modifiers, time: key.time) {
-            textClient.insertText(key.text, replacementRange: NSRange(location: NSNotFound, length: 0))
-        }
+        core.noteWindow(pending.window)
+        PendingInput.replay(pending.take(isPrivate: isPrivate), in: core)
     }
 
     private func refreshPreferences() {
         let p = Preferences.shared
         showModeToast = p.showModeToast
         core?.usesPrecedingText = p.usesPrecedingText
-        core?.composer.associatedPhrases = p.associatedPhrases
+        core?.usesRecentCommits = p.usesRecentCommits
+        core?.automaticEnglish = p.automaticEnglish
+        core?.composer.setEnglishNames(p.automaticEnglish ? p.englishNames : [])
         core?.outputScript = p.outputScript
         core?.shortcuts = Dictionary(p.activeBindings.flatMap { command, list in list.map { ($0, command) } },
                                      uniquingKeysWith: { first, _ in first })
@@ -504,10 +575,15 @@ final class ZhuyinInputController: IMKInputController {
         })
         observers.append(center.addObserver(forName: QuickSettings.didChange, object: nil, queue: .main) { [weak self] _ in
             guard let self, self.active else { return }
+            if self.isPrivate { self.pending.focus(window: self.pending.window, isPrivate: true) }
             self.core?.learningPauseChanged()
         })
+        observers.append(center.addObserver(forName: EngineHost.startupFailed, object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.active, Self.activeController === self else { return }
+            self.flushBufferedKeys()
+        })
         observers.append(center.addObserver(forName: EngineHost.didLoad, object: nil, queue: .main) { [weak self] _ in
-            guard let self, self.active else { return }
+            guard let self, self.active, Self.activeController === self else { return }
             self.replaceStaleCore()
             self.makeCoreIfReady()
         })

@@ -629,6 +629,36 @@ pub unsafe extern "C" fn zt_composer_set_freezes_on_pick(composer: *mut ZtCompos
     }
 }
 
+/// Replace local English spellings with one ASCII word per line.
+///
+/// # Safety
+/// `composer` is a live handle and `names` is a C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zt_composer_set_english_names(composer: *mut ZtComposer, names: *const c_char) {
+    // SAFETY: per the contract above.
+    if let (Some(composer), Some(names)) = unsafe { (composer_mut(composer), borrowed(names)) } {
+        composer.set_english_names(names);
+    }
+}
+
+/// Local English lookup. The callback receives ASCII bytes valid only for its duration.
+///
+/// # Safety
+/// The composer is live. The callback must remain valid until replaced or the composer is freed,
+/// and must not call back into this composer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zt_composer_set_english_lookup(
+    composer: *mut ZtComposer,
+    lookup: Option<extern "C" fn(*const u8, usize) -> bool>,
+) {
+    // SAFETY: live handle.
+    if let Some(composer) = unsafe { composer_mut(composer) } {
+        composer.set_english_lookup(lookup.map(|check| -> zhuyin_core::composer::EnglishLookup {
+            Box::new(move |word| check(word.as_ptr(), word.len()))
+        }));
+    }
+}
+
 /// Next-word suggestions (聯想詞) after each commit: on or off (the default).
 ///
 /// # Safety

@@ -49,6 +49,12 @@ jobs:
       - run: tools/zt build app
       - name: Self-test and packaging checks
         run: tools/zt check app
+      - name: Offline model migration and recovery
+        run: |
+          swiftc platforms/macos/Sources/ZhuyinTypeApp/Update/{ModelPackage,InstalledModels}.swift \
+            platforms/macos/scripts/check-offline-models.swift -o "$RUNNER_TEMP/check-offline-models"
+          "$RUNNER_TEMP/check-offline-models"
+          platforms/macos/scripts/core-update.sh
       - name: Keep the app for the release
         if: github.event_name == 'push'
         run: ditto -c -k --sequesterRsrc --keepParent dist/ZhuyinType.app dist/ZhuyinType.app.zip

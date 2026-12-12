@@ -585,6 +585,12 @@ impl Engine {
         state.revision = state.revision.wrapping_add(1);
     }
 
+    /// Both the encyclopedic and chat bigrams loaded, without falling back to a single model or unigrams.
+    #[must_use]
+    pub fn has_complete_language_models(&self) -> bool {
+        matches!(self.model.base, BaseModel::Mixture(_))
+    }
+
     /// Whether the reading channel is on (true also when none is loaded: the setting, not the data).
     #[must_use]
     pub fn reading_channel_enabled(&self) -> bool {
@@ -950,12 +956,46 @@ impl Engine {
     /// The words matching the syllables from `start` (at most six), as typed, with tone tolerance, corrections,
     /// fuzzy sounds and the reading channel; cached per keys.
     pub fn matches(&self, tokens: &[CompositionToken], start: usize, typo: TypoTolerance) -> Vec<Match> {
+        self.matches_with_cost(tokens, start, typo, false)
+    }
+
+    /// Automatic conversion needs context before it changes a key. The candidate window still uses
+    /// `matches` so an explicit correction is available at any length. Literals separate runs.
+    pub(crate) fn composition_matches(
+        &self,
+        tokens: &[CompositionToken],
+        start: usize,
+        typo: TypoTolerance,
+    ) -> Vec<Match> {
+        if start >= tokens.len() || typo == TypoTolerance::Off {
+            return self.matches(tokens, start, typo);
+        }
+        let syllable = |t: &&CompositionToken| t.reading().is_some();
+        let before = tokens[..start].iter().rev().take(2).take_while(syllable).count();
+        let after = tokens[start + 1..].iter().take(2).take_while(syllable).count();
+        match before + after {
+            0 => self.matches(tokens, start, TypoTolerance::Off),
+            1 => self.matches_with_cost(tokens, start, typo, true),
+            _ => self.matches(tokens, start, typo),
+        }
+    }
+
+    fn matches_with_cost(
+        &self,
+        tokens: &[CompositionToken],
+        start: usize,
+        typo: TypoTolerance,
+        short: bool,
+    ) -> Vec<Match> {
         if start >= tokens.len() {
             return Vec::new();
         }
         let fuzzy = self.fuzzy_sounds();
         let mut span: Vec<&CompositionToken> = Vec::new();
         let mut key = format!("{}{}", typo.raw_value(), fuzzy.raw_value());
+        if short {
+            key.push('!');
+        }
         for token in &tokens[start..tokens.len().min(start.saturating_add(6))] {
             let CompositionToken::Syllable { keys, .. } = token else { break };
             span.push(token);
@@ -979,7 +1019,7 @@ impl Engine {
         let matches = if let Some(cached) = cached {
             cached
         } else {
-            let built = Arc::new(exact(self.build_matches(&span, following, typo, fuzzy)));
+            let built = Arc::new(exact(self.build_matches(&span, following, typo, fuzzy, short)));
             let mut state = self.lock();
             if revision == state.revision {
                 if state.match_cache.len() >= 4096 {
@@ -1005,6 +1045,7 @@ impl Engine {
         following: Option<&str>,
         typo: TypoTolerance,
         fuzzy: FuzzySounds,
+        short: bool,
     ) -> Vec<Match> {
         let mut options: Vec<Vec<ReadingAlternative>> = Vec::new();
         let mut typed: Vec<&str> = Vec::new();
@@ -1017,7 +1058,10 @@ impl Engine {
                 ReadingAlternative { reading: reading.to_string(), cost: 0.0, fuzzy: false },
             );
             let corrections = if typo == TypoTolerance::Off { Arc::new(vec![]) } else { self.alternatives(keys) };
-            for option in fuzzy_alternatives(reading, fuzzy).into_iter().chain(corrections.iter().cloned()) {
+            for mut option in fuzzy_alternatives(reading, fuzzy).into_iter().chain(corrections.iter().cloned()) {
+                if short && !option.fuzzy {
+                    option.cost += 2.0;
+                }
                 if option.cost < cheapest.get(&option.reading).map_or(f64::INFINITY, |o| o.cost) {
                     cheapest.insert(option.reading.clone(), option);
                 }

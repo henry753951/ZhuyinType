@@ -34,7 +34,7 @@
 | IMK 層 | `platforms/macos/Sources/ZhuyinTypeApp/IMK/` | `ZhuyinInputController` 接 IMK 事件；`IMKTextClient` 讀寫 App 的文字；`ControllerCore` 處理快捷鍵、中英切換、前文與畫面；`KeyMapping` 把 keyCode 轉成按鍵；`EngineHost` 在背景載入引擎與模型；`UpdateMonitor` 監看檔案變動；`CorrectionRecorder` 與 `CorrectionLog` 記錄改字（§9.4） |
 | 介面 | `platforms/macos/Sources/ZhuyinTypeApp/UI/` | 候選字視窗（`CandidatePanel`）、設定視窗（`Settings/`） |
 | 共用設定 | `platforms/macos/Sources/ZhuyinTypeApp/Shared/` | `Preferences`（設定與預設值）、`Shortcuts`（可重新指定的快捷鍵） |
-| 自動更新 | `platforms/macos/Sources/ZhuyinTypeApp/Update/` | `Updater`（Sparkle） |
+| 自動更新 | `platforms/macos/Sources/ZhuyinTypeApp/Update/` | `Updater`（Sparkle）、`ModelUpdater`（手動下載詞庫與模型） |
 | 引擎的 Swift 包裝 | `platforms/macos/Sources/ZhuyinEngine/` | 引擎的值型別（`KeyInput`、`ComposerOptions`、`Presentation` 等）、`Engine`、`Composer`（經 C 介面呼叫 Rust 引擎），以及 `NeuralReranker`、`SyllableScorer` 的 Core ML 推論（由 Rust 回呼）；`EngineBench`（`Sources/EngineBench/`）是不含 App 的引擎路徑，量延遲用 |
 | 核心 | `engine/crates/zhuyin-core/`（Rust） | `api`（按鍵、畫面與選項的介面）、`composer`（組字狀態；`candidates` 候選字視窗、`scoring` 字模型分數）、`key_decoder`、`key_channel`（按鍵容錯）、`engine`（詞庫、比對、學習）、`personal_writer`（個人資料的背景寫入）、`binary`（mmap 詞庫與語言模型）、`conversion`（詞圖解碼）、`language_model`（bigram、混合）、`personal`（個人模型） |
 | 神經模型 | `engine/crates/zhuyin-models/`（Rust） | `NeuralReranker`（v2b 整句重排，`RerankerTree` 把候選句排成前綴樹）、`SyllableScorer`（v3 前文編碼器與音節對字編碼器）的判斷邏輯；推論在 macOS 由 App 以 Core ML 執行，在 Linux 由 `onnx` 模組以 ONNX Runtime 執行 |
@@ -65,6 +65,12 @@ macOS 的「切換標點全半形」快捷鍵預設為 ⇧ 空白，插入組字
 
 Caps Lock 的「英／中」提示只反映暫時的大寫鎖定狀態，跨輸入框保存的模式讀 `ControllerCore.isEnglish`。修飾鍵事件及模式回呼先確認目前選取的輸入方式仍是 ZhuyinType；離開後的延遲事件不重新接管候選視窗、不覆寫模式。Caps Lock 也取消尚未完成的 Shift 單按判斷，避免同一組操作再次切換。
 
+### 中英混打
+
+macOS 在中文模式下由 `ControllerCore` 設定 `Composer.setAutomaticEnglish`，透過 C 介面提供唯讀的本機查詞函式。關閉時移除回呼並清除未完成的拼字。一般組字在尾端、沒有選取範圍與候選清單時才嘗試英文。自訂詞的讀音欄由 `PhraseReadingEditor` 按實體鍵位輸入注音，不經過一般組字。
+
+`composer/english.rs` 在音節邊界保存快照、原始鍵和各前綴的辨識結果。一般詞最多 40 鍵，已確認結構的長網址可繼續追加。聲調到達時，枚舉最後一到三鍵組成的合法音節，依前綴證據及詞庫讀音分數選擇分界。個人拼法由 `zt_composer_set_english_names` 個別交給每個組字器。移除查詞回呼即停止辨識。`english_candidates.rs` 保留替代解讀的組字狀態，選擇後直接恢復，避免重播按鍵造成重複送出。詳見[中英混打](../research/mixed-input.md)。
+
 ## 4. 前文
 
 前文是游標前的文字，由 `ControllerCore.prepareContext` 在組字開始時準備，存在 `recentText`。
@@ -73,8 +79,8 @@ Caps Lock 的「英／中」提示只反映暫時的大寫鎖定狀態，跨輸�
 2. 同一個 App 最後一次送出或修改前文超過 1 分鐘後，備用前文到期（`contextWindow` = 60 秒）。只讀取前文、移動游標或開始組字不延長期限；新送出時保留最後 255 字。
 3. 設定「參考游標前的文字」關閉時，清除記憶體中的 App 前文；不讀取，也不在新組字帶入前文。
 4. 向 App 讀游標前最多 128 個 UTF-16 單位（`IMKTextClient.textBeforeInsertion`，用 `selectedRange` 與 `attributedSubstring`）。在文件開頭得到空字串。
-   - 不論讀到空字串或讀不到，都保留同一個 App 最近 1 分鐘的前文。讀到非空文字時合併：已包含的尾段只留一份，其餘以最長的尾端／開頭重疊接續；沒有重疊時以換行分開，游標前文字放在最後。App 無 bundle ID 時不共用前文，避免混用無法識別的 App。
-   - 合併後保留最多 255 字，同時交給 v2b、v3 與 `Composer.setPrecedingText`。因此備用前文也會調整聊天比例，並設定語言模型的接續；`Engine.trailingWords` 依最後一段中文切出最後兩個詞，結尾是標點、空白或換行時仍從句首算。
+   - 「接續已送出的文字」開啟時，依 App、IMK 輸入工作階段及可取得的視窗編號隔離 60 秒內送出的文字。缺少工作階段識別時使用控制器自己的識別碼。空框或無法讀取時接續暫存，非空文字依最長重疊合併，無重疊則只用目前文件。關閉接續、啟用安全輸入或手動清除時，捨棄相應的暫存。IMK 沒有提供聊天頻道識別，諸如同視窗、同輸入框的空白新對話仍可能和原對話共用暫存。
+   - 合併後保留最多 255 字，交給 v2b、v3。若結尾是剛送出的換行，交給 `Composer.setPrecedingText` 前去掉最後一個換行，保留上一則訊息的接續；連續換行仍留下一個段落邊界。因此備用前文也會調整聊天比例，並設定語言模型的接續；`Engine.trailingWords` 依最後一段中文切出最後兩個詞，結尾是標點、空白或換行時仍從句首算。
 
 前文的用途：
 
@@ -90,8 +96,8 @@ Caps Lock 的「英／中」提示只反映暫時的大寫鎖定狀態，跨輸�
 
 | 事件 | `recentText` | 語言模型的接續 |
 |---|---|---|
-| 送出 | 加上送出的字，保留最後 255 字，並記為這個 App 的 `appContext` | 接在送出的最後兩個詞後面；最後是標點或符號時回到句首 |
-| 傳給 App 的空白、Return | 加上空白或換行 | 回到句首 |
+| 送出 | 只把自己送出的字加到這個 App 的 `appContext`，保留最後 255 字。向文件讀取的文字只用於當前組字 | 接在送出的最後兩個詞後面；最後是標點或符號時回到句首 |
+| 傳給 App 的空白、Return | 若已有自己送出的字，附加空白或換行 | 下一段組字可跨一次換行，空白與空白行回到句首 |
 | 傳給 App 的 Backspace | 刪掉最後一個字 | 送出後 30 秒內接在還留著的詞後面（§9.3），其他時候回到句首 |
 | 傳給 App 的其他鍵（方向鍵等） | 不變 | 回到句首 |
 | 點擊或 App 移動游標（`commitComposition`）、中英切換、Caps Lock | 不變 | 先送出組字，再回到句首 |
@@ -303,9 +309,11 @@ c 的算法：把前文切詞，算每個詞在兩個模型的平均對數機率
 
 `Composer.commitAll` 送出組字。未完成的音節照畫面上的注音符號送出，不猜聲調也不修正。學習開著、也不是安全輸入時，把每個詞交給 `Engine.learn`：選過的詞（不含 frozen）標為手動選字，語言模型接續的兩個詞（前一次送出的，或 App 文字的）作為前文。
 
-### 9.0 聯想詞
+### 9.0 聯想詞（引擎與命令列保留介面）
 
-`Composer::set_associated_phrases(true)`（設定 `nextWordSuggestions`）後，一個鍵送出了結尾是中文字的文字、又沒有留下組字時，`composer/association.rs` 以送出後的前文歷史（`leading_history`）呼叫 `Engine::predict_after`（`prediction.rs`），把結果放進 `Presentation.candidates`，`CandidateList::associated()` 為真、`text` 是空的。安全輸入（`set_learning_suspended`）時不列出。
+0.8.0 起三個平台的前端都在送出後關閉候選清單。以下只描述引擎與研究工具。
+
+`Composer::set_associated_phrases(true)`後，一個鍵送出了結尾是中文字的文字、又沒有留下組字時，`composer/association.rs` 以送出後的前文歷史（`leading_history`）呼叫 `Engine::predict_after`（`prediction.rs`），把結果放進 `Presentation.candidates`，`CandidateList::associated()` 為真、`text` 是空的。安全輸入（`set_learning_suspended`）時不列出。
 
 - 候選：語言模型在前文之後存的詞（`VocabularyLanguageModel::followers`：二元的那一組，三元模型再加上前兩個詞的那一組；兩個領域的混合模型取兩邊的聯集，以目前的比重計分），以及個人連詞在同一個前文之後的詞（`PersonalLanguageModel::followers`）。各取前 64 個。
 - 篩選：全是中文字、在詞庫中、不是「不記住」的詞；單字要 P(詞 | 前文) ≥ 5% 而且本身的機率 ≥ 0.01%，不列「的之了著地得於及與或等其」；兩個字以上 ≥ 0.1%。以設定的寫法（台／臺）去掉重複。
@@ -360,6 +368,10 @@ c 的算法：把前文切詞，算每個詞在兩個模型的平均對數機率
 | v2b 整句重排 | `reranker/RerankerTree.mlmodelc`、`vocab.json`、`config.json` | Core ML，只用 CPU。`config.json` 為 `{"weight": 1.0, "count": 16}`。整句重排與候選字排序（每次最多 32 個、每個 63 字）都排成前綴樹一次計算。同一份權重的批次模型 `Reranker.mlmodelc` 只在模型目錄沒有前綴樹時打包與載入；兩個都在時，前綴樹失敗才用批次模型 |
 | v3 字模型 | `v3/ContextEncoder.mlmodelc`、`v3/SyllableEncoder.mlmodelc`、`chars.json`、`syllables.json`、`config.json` | Core ML，只用 CPU |
 | 版本清單 | `manifest.json` | 版本與每個資料、模型檔的 SHA-256 |
+
+macOS 首次載入完整隨附資源後，將其保留於 `~/Library/Application Support/ZhuyinType/ResourcePacks/v1/baseline`。完整備份存在時，Sparkle 使用 `appcast-core.xml`，更新包只含程式、介面、基本詞庫與讀音表。備份缺少權重或實際載入失敗時，改用 App 內的資源。完整安裝可重新建立備份。舊版與尚未完成備份的安裝繼續使用 `appcast.xml`。兩份清單與程式更新都用 Sparkle 簽章。
+
+下載版優先於手動放置的檔案及隨附版本。使用者按下檢查後，`ModelUpdater` 讀取 `mac-models-v1-feed/catalog.json`，以 App 的 Ed25519 公鑰驗證後才顯示版本與大小。按下載後，逐檔核對長度與 SHA-256，在新的 UUID 目錄組成完整一套。切換前確認百科、聊天、讀音表與兩個神經模型載入成功，組字已結束且個人資料檔案未被替換，再原子寫入 `active.json`。手動切換失敗時保留原版。開機遇到不相容的下載版就退回本機資源。發布流程見[工具說明](../../tools/README.md#macos-資源更新)。
 
 `EngineHost.reload` 在背景佇列載入引擎與模型，完成後在主執行緒換上。模型目錄 `~/Library/Application Support/ZhuyinType/Models/` 裡的檔案優先於 app 內建的：`lexicon.tsv` 或 `lexicon.bin` 連同同一目錄的 `lm/`、`lm_chat/` 是一組，`reranker/` 與 `v3/` 各自獨立。
 

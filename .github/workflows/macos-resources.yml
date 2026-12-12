@@ -1,0 +1,47 @@
+name: macOS model resources
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: 資源版本（遞增正整數）
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency: macos-resources
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      REVISION: ${{ inputs.revision }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Prepare runtime resources
+        run: |
+          [[ "$REVISION" =~ ^[1-9][0-9]{0,8}$ ]] || exit 1
+          tools/zt setup
+          uv run --project ml --locked python platforms/macos/scripts/test_pack_resources.py
+          tools/zt data fetch
+          tools/zt build app
+          tools/zt check app
+      - name: Sign the file list
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          key=$(mktemp)
+          trap 'rm "$key"' EXIT
+          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$key"
+          uv run --project ml --locked python platforms/macos/scripts/pack-resources.py "$REVISION" \
+            "$(platforms/macos/scripts/sparkle-tools.sh)/sign_update" "$key"
+      - name: Verify the signed catalog and unpack the package with the app decoder
+        run: |
+          swiftc platforms/macos/Sources/ZhuyinTypeApp/Update/ModelPackage.swift \
+            platforms/macos/scripts/check-resource-pack.swift -o "$RUNNER_TEMP/check-resource-pack"
+          "$RUNNER_TEMP/check-resource-pack" "$REVISION" dist/ZhuyinType.app/Contents/Info.plist dist/models
+      - name: Publish package, then the signed catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --project ml --locked python platforms/macos/scripts/pack-resources.py "$REVISION" --publish "$GITHUB_SHA"

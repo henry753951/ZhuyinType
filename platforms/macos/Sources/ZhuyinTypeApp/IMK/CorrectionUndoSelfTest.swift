@@ -3,7 +3,7 @@ import ZhuyinEngine
 
 /// 標示自動修正 and ⌫ 還原自動修正, run by `--self-test` with the ControllerCore ones: the presentation's corrections
 /// through the Swift wrapper, the dotted underline in the marked text, the candidate window's 「你打的是」 note, the
-/// settings and the usage counter.  A tiny lexicon makes the correction certain: ㄊㄜˇ typed reads 乙 (ㄊㄜˋ)
+/// settings and the usage counter.  A tiny lexicon makes the correction certain after 八: ㄊㄜˇ reads 乙 (ㄊㄜˋ)
 /// through the keyboard channel's tone correction, since the exact 甲 is far rarer.
 enum CorrectionUndoSelfTest {
     private struct Failure: Error, CustomStringConvertible { var description: String }
@@ -44,6 +44,16 @@ enum CorrectionUndoSelfTest {
         let dotted = NSUnderlineStyle.single.union(.patternDot).rawValue
         func underline(_ mark: NSAttributedString?, at index: Int) -> Int? {
             mark?.attribute(.underlineStyle, at: index, effectiveRange: nil) as? Int
+        }
+
+        test("corrections: a single syllable keeps its exact reading even if another tone is much more common") {
+            let (core, _, _) = try session(undo: true)
+            type("wk3", into: core)
+            let presentation = core.composer.presentation
+            try expect(presentation.text == "甲" && presentation.corrections.isEmpty && !presentation.backspaceReverts,
+                       "a single syllable was corrected")
+            _ = core.handle(.down)
+            try expect(core.composer.presentation.typedReading == nil, "a single syllable showed a correction note")
         }
 
         test("corrections: the presentation lists them; the marked text underlines them dotted in the accent colour") {
@@ -88,9 +98,9 @@ enum CorrectionUndoSelfTest {
             try expect(!core.composer.revertCorrection(), "reverted twice")
         }
 
-        test("corrections: the window open on one shows 你打的是 and ⌫ 還原") {
+        test("corrections: opening the list on the corrected second syllable shows 你打的是 and ⌫ 還原") {
             let (core, _, _) = try session(undo: true)
-            type("wk3", into: core)
+            type("18 wk3", into: core)
             _ = core.handle(.down)
             let reading = core.composer.presentation.typedReading
             try expect(reading == "ㄊㄜˇ", "typed reading \(reading ?? "nil")")
@@ -108,7 +118,7 @@ enum CorrectionUndoSelfTest {
                                        correctionNote: "你打的是 ㄊㄜˇ · ⌫ 還原")
             try expect(noted.height > plain.height, "the note took no room: \(plain) \(noted)")
             _ = core.handle(.backspace)
-            try expect(core.composer.presentation.candidates == nil && core.composer.presentation.text == "甲", "⌫ did not revert")
+            try expect(core.composer.presentation.candidates == nil && core.composer.presentation.text == "八甲", "⌫ did not revert")
         }
 
         test("corrections: settings default on and reach the composer options") {

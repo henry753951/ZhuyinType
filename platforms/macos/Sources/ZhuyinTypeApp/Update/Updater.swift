@@ -53,6 +53,14 @@ final class Updater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
 
     // MARK: SPUUpdaterDelegate
 
+    /// Old clients continue to receive the full offline version until the baseline is safely copied.
+    func feedURLString(for updater: SPUUpdater) -> String? {
+        guard OfflineModels.available,
+              let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String,
+              let url = URL(string: feed) else { return nil }
+        return url.deletingLastPathComponent().appendingPathComponent("appcast-core.xml").absoluteString
+    }
+
     func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
                  immediateInstallationBlock: @escaping () -> Void) -> Bool {
         installNow = immediateInstallationBlock

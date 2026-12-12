@@ -12,6 +12,7 @@ struct ContextPane: View {
 
     var body: some View {
         let on = preferences.usesPrecedingText
+        let carry = on && preferences.usesRecentCommits
         SettingsForm {
             SettingsSection {
                 ContextIllustration(pinned: pinnedScene)
@@ -20,14 +21,19 @@ struct ContextPane: View {
                 SettingRow(title: "參考游標前的文字", subtitle: "依前文選字，並調整成口語或書面的用語") {
                     RowSwitch(title: "參考游標前的文字", isOn: binding(preferences, \.usesPrecedingText))
                 }
+                SettingRow(title: "接續已送出的文字", subtitle: "多個對話共用輸入框時，可關閉此項，只參考目前文件") {
+                    RowSwitch(title: "接續已送出的文字", isOn: binding(preferences, \.usesRecentCommits))
+                }
+                .disabled(!on)
             }
             SettingsSection("讀取與保留") {
                 FactLabel(symbol: "text.viewfinder", title: "讀取", value: on ? "游標前最多 \(Self.readLimit) 個字" : "不讀取")
                 FactLabel(symbol: "text.append", title: "送出的字",
-                          value: on ? "接在前文後面，保留最近 \(Self.keptLimit) 個字" : "不保留前文")
-                if on {
-                    FactLabel(symbol: "rectangle.on.rectangle", title: "同一個 App",
-                              value: "沿用最近 \(Self.minutes) 分鐘的前文，輸入框清空時也保留")
+                          value: carry ? "接在前文後面，保留最近 \(Self.keptLimit) 個字" : "不暫存已送出的文字")
+                if carry {
+                    FactLabel(symbol: "rectangle.on.rectangle", title: "同一輸入框",
+                              value: "輸入框清空後，仍參考最近 \(Self.minutes) 分鐘送出的字")
+                    FactLabel(symbol: "eraser", title: "切換對話", value: "可在快速設定選「清除暫存前文」")
                 }
                 FactLabel(symbol: "lock.fill", title: "密碼欄位", value: "不讀取，也不學習")
                 FactLabel(symbol: "memorychip", title: "存放位置", value: "只在記憶體中")
@@ -46,8 +52,8 @@ struct FactLabel: View {
     }
 }
 
-/// Three short scenes: the text before the cursor being read, what was sent carrying over to another field of the
-/// same app, and a password field that is never read.
+/// Three short scenes: the text before the cursor being read, what was sent carrying over to another message in the
+/// same field, and a password field that is never read.
 struct ContextIllustration: View {
     var pinned: Int?
     @State private var index = 0
@@ -59,7 +65,7 @@ struct ContextIllustration: View {
     private static let captions = [
         "開始組字時，讀取游標前最多 \(ContextPane.readLimit) 個字",
         "接著打的字，依前文選字",
-        "同一個 App 最近 \(ContextPane.minutes) 分鐘的前文，輸入框清空時仍可接續",
+        "同一輸入框送出訊息後，\(ContextPane.minutes) 分鐘內仍會參考上一句",
         "密碼欄位：不讀取，也不學習",
     ]
 
@@ -135,7 +141,7 @@ struct ContextIllustration: View {
 
     private var carryOverScene: some View {
         HStack(spacing: 10) {
-            card("輸入框 A") {
+            card("上一則訊息") {
                 DemoLine(segments: [DemoSegment("地點一樣在圖書館", .highlight)], fontSize: 13, showsCaret: false)
             }
             VStack(spacing: 2) {
@@ -144,7 +150,7 @@ struct ContextIllustration: View {
             }
             .foregroundStyle(Color.accentColor)
             .fixedSize()
-            card("輸入框 B") {
+            card("下一則訊息") {
                 DemoLine(segments: [DemoSegment("七點見")], fontSize: 13, caretBlinks: pinned == nil)
             }
         }

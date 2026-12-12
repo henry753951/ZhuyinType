@@ -182,3 +182,11 @@ Linux／Windows 版只在 Linux 上建置（GPU 主機或 CI），在 Mac 上執
 - [ml/src/zhuyintype_ml/remote/README.md](../ml/src/zhuyintype_ml/remote/README.md)：GPU 主機與 Linux 的模型執行環境
 - [ml/src/zhuyintype_ml/data/README.md](../ml/src/zhuyintype_ml/data/README.md)：資料與模型的版本、詞庫
 - [docs/ml/EVALUATION.md](../docs/ml/EVALUATION.md)：評測
+
+## macOS 資源更新
+
+程式版號仍由 `tools/release.sh` 管理。首次安裝的 pkg 與舊版的 `appcast.xml` 提供完整的離線資源，作為版本 0。完整備份就緒後，程式改用 `appcast-core.xml`。兩個更新包採用同一份建置的引擎和介面。`platforms/macos/scripts/core-update.sh` 從已建好的 App 製作小型更新包，保留基本詞庫和讀音表。用 `tools/zt build app` 建置的開發版仍含完整資源。
+
+詞庫與模型可以單獨發布。先依既有流程更新 `resources/assets.json`，確認來源與署名齊全。在 main 手動執行「macOS model resources」，輸入遞增的正整數版本。此操作會對外發布。流程驗證 App，從執行期檔案製作 `models.ztpack`，使用 Sparkle 的簽章金鑰簽署清單，再用 App 的解碼器和公鑰驗簽、解包。檔案放在 `mac-models-N`，最後才替換 `mac-models-v1-feed` 的 `catalog.json`。兩者都標成預發行版，保留程式的最新版下載連結。中斷後以相同版號、相同內容重跑，已發布的資源包不得覆寫。
+
+格式 1 的清單包含格式、版本和依序排列的相對路徑、位元組數及 SHA-256。外層 JSON 的 `payload` 和 `signature` 使用 Base64。資源包依清單順序串接檔案內容。必要檔案或二進位相容性改變時，另開格式版本、更新來源與本機目錄。開發時可用 `uv run --project ml --locked python platforms/macos/scripts/test_pack_resources.py` 離線測試發布流程。

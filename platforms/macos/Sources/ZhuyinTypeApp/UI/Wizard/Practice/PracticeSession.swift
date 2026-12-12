@@ -235,6 +235,9 @@ final class PracticeSession {
         guard let core, let data else { return }
         let p = preferences
         core.usesPrecedingText = p.usesPrecedingText
+        core.usesRecentCommits = p.usesRecentCommits
+        core.automaticEnglish = p.automaticEnglish
+        core.composer.setEnglishNames(p.automaticEnglish ? p.englishNames : [])
         core.shortcuts = Dictionary(p.activeBindings.flatMap { command, list in list.map { ($0, command) } },
                                     uniquingKeysWith: { first, _ in first })
         core.disabledFeatures = p.disabledKeyFeatures

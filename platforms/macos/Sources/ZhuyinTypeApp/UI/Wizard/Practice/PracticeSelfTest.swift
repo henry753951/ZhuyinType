@@ -96,6 +96,23 @@ enum PracticeSelfTest {
             try expect(realSettings() == before, "the user's settings changed")
         }
 
+        test("practice: automatic English follows the initial draft and live changes") {
+            let disabled = quiet.with { $0.automaticEnglish = false }
+            let enabled = quiet.with { $0.automaticEnglish = true }
+            let model = field(settings: disabled)
+            type("discord", model)
+            let zhuyin = model.session.presentation.text
+            try expect(!zhuyin.isEmpty && zhuyin != "discord", "initial preference ignored")
+            model.session.setTask(.free)
+            model.update(settings: enabled, task: model.session.task, initialText: "")
+            type("discord", model)
+            try expect(model.session.presentation.text == "discord", "enabling did not reach the field")
+            model.session.setTask(.free)
+            model.update(settings: disabled, task: model.session.task, initialText: "")
+            type("discord", model)
+            try expect(model.session.presentation.text == zhuyin, "disabling did not restore Zhuyin input")
+        }
+
         test("practice: typing a sentence and pressing Return completes the task, once") {
             let model = field(.sentence("你好"))
             var completions = 0

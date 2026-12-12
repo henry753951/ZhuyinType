@@ -266,6 +266,7 @@ struct AboutPane: View {
                     }
                 }
             }
+            ModelUpdateSection()
             SettingsSection("更新內容") {
                 DrillRow(model: model, title: "這一版的更新內容", value: ReleaseNotes.currentVersion ?? "",
                          subpage: .releaseNotes)
@@ -308,13 +309,13 @@ private struct SourceList: Decodable {
 }
 
 struct SourcesPane: View {
-    private let resources = Bundle.main.resourceURL
+    private let resources = EngineHost.installed?.root ?? (OfflineModels.available ? OfflineModels.root : Bundle.main.resourceURL)
     private let sources = SourcesPane.load()
     @State private var document: LicenseDocument?
 
     // Read once per pane: the list is static data in the bundle.
     private static func load() -> SourceList? {
-        let resources = Bundle.main.resourceURL
+        let resources = EngineHost.installed?.root ?? (OfflineModels.available ? OfflineModels.root : Bundle.main.resourceURL)
         guard let url = resources?.appendingPathComponent("Licenses/sources.json"),
               let data = try? Data(contentsOf: url),
               let list = try? JSONDecoder().decode(SourceList.self, from: data), list.version == 1,

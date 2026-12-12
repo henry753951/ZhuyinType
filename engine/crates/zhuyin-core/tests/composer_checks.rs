@@ -1025,7 +1025,7 @@ fn keyboard_channel_through_the_composer() {
     );
     let invalid_typo = engine("ㄊㄜˋ\t特\t-2\n");
     let mut accepted = composer_with(&invalid_typo, "ek4", ComposerOptions::default());
-    assert_eq!(text(&accepted), "特", "invalid exact syllable accepted via neighbour alternative");
+    assert_eq!(text(&accepted), "ㄍㄜˋ", "an isolated unknown reading stays available to edit");
     accepted.handle(KeyInput::Down);
     let annotation = accepted
         .presentation()
@@ -1075,15 +1075,13 @@ fn keyboard_channel_through_the_composer() {
     );
     assert_eq!(
         text(&composer_with(&strength, "wk3", aggressive.clone())),
-        "乙",
-        "aggressive applies the 0.7 cost multiplier"
+        "甲",
+        "even aggressive correction respects an isolated reading"
     );
     let provenance = engine("ㄊㄢˇ\t坦\t-2\n");
-    assert_eq!(
-        text(&composer_with(&provenance, "we04", ComposerOptions::default())),
-        "坦",
-        "token retains overwritten raw keys and its tone for two-edit recovery"
-    );
+    let mut manual = composer_with(&provenance, "we04", ComposerOptions::default());
+    manual.handle(KeyInput::Down);
+    assert!(items(&manual).contains(&"坦".to_owned()), "raw keys and tone still allow manual two-edit recovery");
     let temp = TempDir::new("typo-context");
     let dir = temp.dir("lm");
     std::fs::write(dir.join("unigram.tsv"), "八\t-2\n各\t-2\n特\t-2\n</s>\t0\n").unwrap();

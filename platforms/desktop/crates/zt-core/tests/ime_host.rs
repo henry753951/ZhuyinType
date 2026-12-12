@@ -594,3 +594,16 @@ fn claims_list_the_keys_reachable_with_nothing_composed() {
     assert_eq!(f.request("focus", json!({"secure": false}))["claims"], json!([quick, add]));
     assert!(f.request("blur", json!({})).get("claims").is_none(), "not at blur");
 }
+
+#[test]
+fn recent_text_never_crosses_a_field_in_the_same_app() {
+    let mut f = Fixture::new();
+    f.request("focus", json!({"secure":false, "app":"editor"}));
+    f.keys("su3");
+    assert_eq!(f.key(code::RETURN)["commit"], "你");
+    f.request("focus", json!({"secure":false, "app":"editor", "context":"second"}));
+    let reply =
+        f.request("key", json!({"context":"second","secure":false,"key":'S' as i32,"modifiers":0,"release":false}));
+    assert!(ok(&reply));
+    assert_eq!(f.service.with_controller(|c| c.recent_text().to_owned()), "");
+}

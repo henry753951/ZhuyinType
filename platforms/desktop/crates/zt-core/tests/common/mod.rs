@@ -54,7 +54,7 @@ pub const LEXICON: &str = "ㄋㄧˇ\t你\t-3\nㄋㄧˇ\t妳\t-4\nㄋㄧˇ\t擬\t
 pub const CONTROLLER_LEXICON: &str = "ㄋㄧˇ\t你\t-3\nㄋㄧˇ\t妳\t-4\nㄏㄠˇ\t好\t-3\n\
 ㄋㄧˇ ㄏㄠˇ\t你好\t-2\nㄕㄨ\t書\t-3\nㄙㄨ\t蘇\t-4\nㄈㄨˊ\t服\t-3\nㄕㄨ ㄈㄨˊ\t舒服\t-2\n";
 
-/// ㄊㄜˇ typed (`wk3`) reads 乙 through the tone correction: the exact 甲 is far rarer (the engine's
+/// After 八, ㄊㄜˇ typed (`wk3`) reads 乙 through the tone correction: the exact 甲 is far rarer (the engine's
 /// `correction_undo` test).
 pub const CORRECTION_LEXICON: &str = "ㄊㄜˇ\t甲\t-9\nㄊㄜˋ\t乙\t0\nㄅㄚ\t八\t-2\n";
 

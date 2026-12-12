@@ -12,6 +12,7 @@ on:
       - "platforms/linux/**"
       - "engine/crates/zhuyin-core/**"
       - "resources/assets.json"
+      - "resources/english-common.txt"
       - "docs/releases/**"
       - "tools/release_notes.py"
       - ".github/ISSUE_TEMPLATE/**"
@@ -22,6 +23,7 @@ on:
       - "platforms/linux/**"
       - "engine/crates/zhuyin-core/**"
       - "resources/assets.json"
+      - "resources/english-common.txt"
       - "docs/releases/**"
       - "tools/release_notes.py"
       - ".github/ISSUE_TEMPLATE/**"
@@ -148,3 +150,30 @@ jobs:
           name: zhuyintype-windows
           path: dist/desktop/*.exe
           if-no-files-found: error
+      - if: github.event_name == 'pull_request' && steps.script.outputs.present == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-ui-stage
+          path: platforms/desktop/target/windows-installer/stage/
+          retention-days: 1
+          if-no-files-found: error
+
+  windows-ui:
+    if: github.event_name == 'pull_request'
+    needs: windows
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: windows-ui-stage
+          path: stage
+      - name: Open the packaged settings pages on Windows
+        run: ./platforms/desktop/scripts/windows-ui.ps1
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: windows-ui-captures
+          path: captures/
+          if-no-files-found: warn

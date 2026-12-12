@@ -123,12 +123,13 @@ struct ChoosingPane: View {
                 RegistryRow("characterForms", preferences, segmented: true)
                 RegistryRow("outputScript", preferences, segmented: true)
             }
+            SettingsSection("中英混打") {
+                RegistryRow("automaticEnglish", preferences)
+                EnglishNameEditor(preferences: preferences)
+            }
             SettingsSection("前文") {
                 DrillRow(model: model, title: "參考游標前的文字", subtitle: "依前文選字；只在記憶體中",
                          value: preferences.usesPrecedingText ? "開啟" : "關閉", subpage: .context, anchor: SettingsRow.context)
-            }
-            SettingsSection("聯想詞") {
-                RegistryRow("nextWordSuggestions", preferences)
             }
         }
     }
@@ -220,5 +221,52 @@ struct WordsPane: View {
         guard let engine = model.engine else { return }
         let words = engine.wordCounts()
         counts = (words.learned, words.phrases)
+    }
+}
+
+private struct EnglishNameEditor: View {
+    @ObservedObject var preferences: Preferences
+    @State private var showing = false
+    @State private var draft = ""
+
+    private var names: [String] { draft.split(whereSeparator: { $0.isWhitespace }).map(String.init) }
+    private var issue: String? {
+        let entries = names
+        if entries.contains(where: { !(2...40).contains($0.utf8.count) || !$0.allSatisfy({ $0.isASCII && $0.isLetter }) }) {
+            return "每個詞請輸入 2 到 40 個英文字母。"
+        }
+        if Set(entries.map { $0.lowercased() }).count != entries.count {
+            return "有重複的詞。請為每個詞保留一種大小寫。"
+        }
+        return nil
+    }
+
+    var body: some View {
+        SettingRow(title: "英文專名", subtitle: "混打時套用指定的大小寫", value: "\(preferences.englishNames.count) 個詞") {
+            Button("編輯…") {
+                draft = preferences.englishNames.joined(separator: "\n")
+                showing = true
+            }
+        }
+        .sheet(isPresented: $showing) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("英文專名").font(.headline)
+                Text("每行輸入一個詞，例如 PyTorch。打 pytorch 時會顯示 PyTorch。刪除該行即可移除。")
+                    .fixedSize(horizontal: false, vertical: true)
+                TextEditor(text: $draft).font(.body.monospaced()).frame(height: 200)
+                    .accessibilityLabel("英文專名清單")
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.35)))
+                Text(issue ?? "每個詞限 2 到 40 個英文字母，清單只存在這台 Mac。")
+                    .font(.callout).foregroundStyle(issue == nil ? Color.secondary : Color.red)
+                HStack {
+                    Spacer()
+                    Button("取消") { showing = false }.keyboardShortcut(.cancelAction)
+                    Button("儲存") {
+                        preferences.englishNames = names
+                        showing = false
+                    }.disabled(issue != nil).keyboardShortcut(.defaultAction)
+                }
+            }.padding(22).frame(width: 440)
+        }
     }
 }

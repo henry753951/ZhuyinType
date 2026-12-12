@@ -8,7 +8,7 @@ final class PhraseListController: NSObject, NSTextFieldDelegate {
     let list = ListModel(noun: "自訂詞", sorts: [.reading, .word], emptyTitle: "還沒有自訂詞",
                          emptyText: "按 ＋ 加入，或打字時選取字詞再按 Return。自訂詞在選字時優先列出。")
     private let wordField = NSTextField()
-    private let readingField = NSComboBox()
+    private let readingField = PhraseReadingBox()
 
     init(model: SettingsModel) {
         self.model = model
@@ -39,17 +39,14 @@ final class PhraseListController: NSObject, NSTextFieldDelegate {
         editing = replacing
         let alert = NSAlert()
         alert.messageText = replacing == nil ? "加入自訂詞" : "編輯自訂詞"
-        alert.informativeText = "自訂詞在選字時優先列出。"
+        alert.informativeText = "可直接打注音或從清單選擇讀音。每個字一個音節，一聲按空白鍵。"
         alert.addButton(withTitle: replacing == nil ? "加入" : "儲存")
         alert.addButton(withTitle: "取消")
 
         wordField.stringValue = word
         wordField.placeholderString = "例如：王小明"
         wordField.delegate = self
-        readingField.stringValue = reading
-        readingField.placeholderString = "ㄨㄤˊ ㄒㄧㄠˇ ㄇㄧㄥˊ"
-        readingField.completes = false
-        readingField.numberOfVisibleItems = 6
+        readingField.start(reading: reading)
         updateReadings()
 
         let grid = NSGridView(views: [
@@ -71,26 +68,24 @@ final class PhraseListController: NSObject, NSTextFieldDelegate {
 
     private func add(word: String, reading: String, window: NSWindow) {
         guard let engine = model?.engine else { return }
-        let word = word.trimmingCharacters(in: .whitespaces)
-        let reading = reading.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        do {
-            try engine.addUserPhrase(word: word, reading: reading)
-            if let old = editing, old.title != word || old.detail != reading {
-                engine.removeUserPhrase(word: old.title, reading: old.detail ?? "")
-            }
-            editing = nil
-            reload(select: ["\(reading)\t\(word)"])
-        } catch {
+        let word = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawReading = reading
+        let reading = AddPhraseCheck.normalized(rawReading)
+        let old = editing.map { (word: $0.title, reading: $0.detail ?? "") }
+        if let problem = AddPhraseCheck.save(engine: engine, word: word, reading: reading, hanOnly: false, replacing: old) {
             let alert = NSAlert()
-            alert.messageText = "無法加入「\(word)」"
-            alert.informativeText = "詞需為 1 到 6 個字，讀音需為每個字一個注音，以空白分隔。"
+            alert.messageText = "無法儲存自訂詞"
+            alert.informativeText = problem
             alert.addButton(withTitle: "修改")
             alert.addButton(withTitle: "取消")
             alert.beginSheetModal(for: window) { [weak self] response in
                 if response == .alertFirstButtonReturn {
-                    DispatchQueue.main.async { self?.presentAddSheet(word: word, reading: reading, replacing: self?.editing) }
+                    DispatchQueue.main.async { self?.presentAddSheet(word: word, reading: rawReading, replacing: self?.editing) }
                 }
             }
+        } else {
+            editing = nil
+            reload(select: ["\(reading)\t\(word)"])
         }
     }
 
@@ -99,11 +94,7 @@ final class PhraseListController: NSObject, NSTextFieldDelegate {
     private func updateReadings() {
         let word = wordField.stringValue.trimmingCharacters(in: .whitespaces)
         let readings = word.isEmpty ? [] : (model?.engine?.readings(of: word) ?? [])
-        readingField.removeAllItems()
-        readingField.addItems(withObjectValues: readings)
-        if let first = readings.first, !readings.contains(readingField.stringValue) {
-            readingField.stringValue = first
-        }
+        readingField.suggest(readings)
     }
 }
 

@@ -25,7 +25,7 @@ if [ "${1:-}" = "--fetch" ]; then
   exec rsync -az -e "ssh ${ssh_opts[*]}" "$host:$src/" "$dest/"
 fi
 rsync -az --delete -e "ssh ${ssh_opts[*]}" \
-  --exclude .git --exclude .reference --exclude target/ --exclude /data --exclude /dist --exclude .venv \
+  --exclude .git --exclude .cache --exclude .reference --exclude target/ --exclude /data --exclude /dist --exclude .venv \
   --exclude /references --exclude '.build*' --exclude .remote.env --exclude 'platforms/macos/.build' \
   "$root/" "$host:zhuyintype/work/$name/"
 target=\$HOME/zhuyintype/target/$name

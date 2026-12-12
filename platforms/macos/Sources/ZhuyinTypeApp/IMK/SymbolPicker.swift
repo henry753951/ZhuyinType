@@ -66,7 +66,7 @@ final class RecentSymbols {
 ///
 /// It opens on the search, and no key that types is taken from it: every letter, digit and symbol key types there
 /// (Zhuyin in Chinese mode, ㄅㄉˇˋㄓˊ˙ㄚㄞㄢ included; as is in English mode).  ↓ moves into the grid, whose highlighted
-/// row then shows 1–9, and only then do the digits pick (the 聯想詞 list's rule: a key shown before an item picks it).
+/// row then shows 1–9, and only then do the digits pick.
 final class SymbolPicker {
     /// Items per row; in the grid, digits 1–9 pick from the highlighted row.
     static let columns = 9

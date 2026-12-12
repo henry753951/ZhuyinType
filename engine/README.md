@@ -11,6 +11,10 @@
 | `zhuyin-ffi` | C 介面（`include/zhuyin.h`）：引擎、組字器、個人資料、模型的 hook 與主機提供的推論 |
 | `zhuyin-cli` | 從終端機打字；所有評測都經由它（`--batch`、`--models`、`--timing` 等） |
 
+## 混打重播
+
+`zhuyin-cli --models data/build --english-words FILE --batch` 會以 UTF-8 英文詞表重播混打，每行一個詞，忽略大小寫。省略此參數時沿用純注音。大寫 D 寫作 `<S-d>`，@ 寫作 `<S-2>`，一聲或英文空格用 `<space>`。以 `<enter>` 結束每行。去掉 `--batch` 並傳入一串鍵，可以查看各鍵的組字與候選，僅用人工編寫的資料做診斷。詳見[評測範例](../docs/research/mixed-round2.md)。
+
 ## 開發
 
 在這個目錄（`engine/`）執行；工具鏈由 `rust-toolchain.toml` 固定（rustup 會自動安裝）。

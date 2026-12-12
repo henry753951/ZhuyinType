@@ -18,9 +18,8 @@ use serde_json::Value;
 /// The descriptors, built into the binary.
 const REGISTRY: &str = include_str!("../../../settings.json");
 
-/// Keys no longer read, dropped with the next save.  `associatedPhrases` (送出後列出聯想詞, until 0.7.6): 0.7.7 turned it off
-/// for everyone once; turning it on again is stored as `nextWordSuggestions`.
-const RETIRED: &[&str] = &["associatedPhrases"];
+/// Neither generation of the retired suggestion switch may reappear after an upgrade.
+const RETIRED: &[&str] = &["associatedPhrases", "nextWordSuggestions"];
 
 /// One option of a choice setting.
 #[derive(Debug, Clone, Deserialize)]
@@ -41,7 +40,7 @@ pub enum Kind {
     Choice,
     /// A number in `min…max`.
     Number,
-    /// Free text (selection keys).
+    /// Free text, including user spellings.
     Text,
 }
 
@@ -417,17 +416,26 @@ mod tests {
     }
 
     #[test]
-    fn suggestions_turned_on_before_0_7_7_are_off_and_can_be_turned_on_again() {
+    fn obsolete_suggestions_are_removed_and_mixed_settings_persist() {
         let dir = std::env::temp_dir().join(format!("zt-settings-retired-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.json");
-        std::fs::write(&path, "{\"associatedPhrases\": true, \"panelAppearance\": \"dark\"}").unwrap();
+        std::fs::write(&path, r#"{"associatedPhrases":true,"nextWordSuggestions":true,"panelAppearance":"dark"}"#)
+            .unwrap();
         let settings = Settings::open(Some(path.clone()));
-        assert!(!settings.bool("nextWordSuggestions"));
         assert_eq!(settings.string("panelAppearance"), "dark");
-        settings.set("nextWordSuggestions", Value::Bool(true)).unwrap();
-        assert!(!std::fs::read_to_string(&path).unwrap().contains("associatedPhrases"));
-        assert!(Settings::open(Some(path)).bool("nextWordSuggestions"));
+        assert!(settings.bool("automaticEnglish") && settings.bool("usesRecentCommits"));
+        assert!(settings.string("englishNames").is_empty());
+        settings.set("englishNames", Value::from("OpenAI MyLab")).unwrap();
+        settings.set("automaticEnglish", Value::Bool(false)).unwrap();
+        settings.set("usesRecentCommits", Value::Bool(false)).unwrap();
+        for key in RETIRED {
+            assert!(descriptor(key).is_none());
+            assert!(!std::fs::read_to_string(&path).unwrap().contains(key));
+        }
+        let loaded = Settings::open(Some(path));
+        assert!(!loaded.bool("automaticEnglish") && !loaded.bool("usesRecentCommits"));
+        assert_eq!(loaded.string("englishNames"), "OpenAI MyLab");
         let _ = std::fs::remove_dir_all(dir);
     }
 

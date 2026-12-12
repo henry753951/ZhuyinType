@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs TEST against a real host on an isolated endpoint, settings and personal data:
 #   with-host.sh HOST TEST [ARGS...]
-# ZT_HOST_ASSOCIATED=1 turns 聯想詞 on (and adds the language model they come from).
+# ZT_HOST_MIXED_UPGRADE=1 loads an old settings file and a model that used to offer completions.
 # The host is the app binary `zhuyintype` (`--background`: the input method host without a window).  When it is
 # missing or does not serve the broker within 5 s the test is skipped (exit 77) unless ZT_REQUIRE_HOST=1.
 set -euo pipefail
@@ -34,8 +34,8 @@ cat > "$work/assets/lexicon.tsv" <<'LEXICON'
 ㄏㄠˇ	好	-3
 ㄋㄧˇ ㄏㄠˇ	你好	-2
 LEXICON
-# ZT_HOST_ASSOCIATED=1: 聯想詞 on, with a language model in which 你, 妳 and 你好 follow 你好.
-if [[ ${ZT_HOST_ASSOCIATED:-0} == 1 ]]; then
+# The old preference must not open a passive list, even when the model has likely completions.
+if [[ ${ZT_HOST_MIXED_UPGRADE:-0} == 1 ]]; then
     mkdir -p "$XDG_CONFIG_HOME/zhuyintype" "$work/assets/lm"
     printf '{"nextWordSuggestions": true}\n' > "$XDG_CONFIG_HOME/zhuyintype/settings.json"
     printf '你好\t-3\n你\t-2\n妳\t-3\n好\t-2\n</s>\t-1\n' > "$work/assets/lm/unigram.tsv"
