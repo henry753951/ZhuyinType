@@ -448,6 +448,11 @@ impl Engine {
             let common = old.tokens.iter().zip(tokens).take_while(|(a, b)| a == b).count();
             // Final-position beams include end scores; only reuse strictly interior positions.
             reused = common.min(old.tokens.len() - 1).min(tokens.len() - 1);
+            // A new or removed neighbour can change the cost of the first two syllables of a run.
+            let run = tokens[..common].iter().rev().take(3).take_while(|t| t.reading().is_some()).count();
+            if run < 3 {
+                reused = reused.min(common - run);
+            }
             if old.group != group {
                 reused = reused.min(group.as_ref().map_or(0, |g| g.start));
             }
@@ -663,7 +668,7 @@ impl Engine {
                         components,
                     ));
                 } else {
-                    for m in self.matches(tokens, start, request.typo) {
+                    for m in self.composition_matches(tokens, start, request.typo) {
                         let corrected = m.annotation.is_some();
                         if corrected && request.literal.as_ref().is_some_and(|literal| overlaps(literal, &m.range)) {
                             continue;

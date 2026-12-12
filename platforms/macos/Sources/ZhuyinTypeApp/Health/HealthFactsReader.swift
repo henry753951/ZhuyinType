@@ -174,7 +174,7 @@ enum HealthFactsReader {
             candidates.compactMap { $0 }.first { manager.fileExists(atPath: $0.path) }
         }
         func folder(_ name: String, marker: String) -> URL? {
-            [EngineHost.modelsDirectory, Bundle.main.resourceURL].compactMap { $0 }
+            [EngineHost.installed?.root, EngineHost.modelsDirectory, OfflineModels.available ? OfflineModels.root : Bundle.main.resourceURL].compactMap { $0 }
                 .map { $0.appendingPathComponent(name, isDirectory: true) }
                 .first { manager.fileExists(atPath: $0.appendingPathComponent(marker).path) }
         }
@@ -205,7 +205,7 @@ enum HealthFactsReader {
 
     /// The data versions build-app.sh wrote into manifest.json from resources/assets.json.
     private static func bundledData() -> [HealthFacts.BundledData] {
-        guard let url = Bundle.main.resourceURL?.appendingPathComponent("manifest.json"),
+        guard let url = (OfflineModels.available ? OfflineModels.root : Bundle.main.resourceURL)?.appendingPathComponent("manifest.json"),
               let data = try? Data(contentsOf: url),
               let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let assets = manifest["assets"] as? [String: [String: Any]] else { return [] }

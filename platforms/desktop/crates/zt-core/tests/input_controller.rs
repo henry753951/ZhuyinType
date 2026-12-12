@@ -295,6 +295,15 @@ fn usage_events_follow_mac_stats() {
 }
 
 #[test]
+fn a_single_syllable_is_not_auto_corrected() {
+    let mut f = Fixture::with_lexicon(common::CORRECTION_LEXICON);
+    f.type_keys("wk3");
+    assert_eq!(f.composition(), "甲");
+    assert!(f.input.presentation().corrected.is_empty());
+    assert!(!f.input.presentation().backspace_reverts);
+}
+
+#[test]
 fn corrections_are_marked_and_backspace_puts_them_back() {
     let mut f = Fixture::with_lexicon(common::CORRECTION_LEXICON);
     f.settings.set("recordsUsageStats", Value::Bool(true)).unwrap();
@@ -303,22 +312,22 @@ fn corrections_are_marked_and_backspace_puts_them_back() {
     let sink: UsageSink = Arc::new(move |event| sink_events.lock().push(*event));
     f.input.set_usage_sink(Some(sink));
     let take = || std::mem::take(&mut *events.lock());
-    f.type_keys("wk3");
+    f.type_keys("18 wk3");
     let p = f.input.presentation();
-    assert_eq!(p.composition, "乙", "the tone corrected");
-    assert!(p.corrected.len() == 1 && p.corrected[0] == (0..1), "「標示自動修正」 marks it");
+    assert_eq!(p.composition, "八乙", "the tone corrected");
+    assert!(p.corrected.len() == 1 && p.corrected[0] == (1..2), "「標示自動修正」 marks it");
     assert!(p.backspace_reverts, "「⌫ 還原自動修正」 is on by default");
     take();
     // ⌫ right after the correction converts the keys as typed; counted as a revert, not a deletion.
     assert!(f.press(code::BACKSPACE, 0));
-    assert_eq!(f.composition(), "甲");
+    assert_eq!(f.composition(), "八甲");
     assert!(f.input.presentation().corrected.is_empty());
     let seen = take();
     assert!(seen.contains(&UsageEvent::CorrectionReverted));
     assert!(!seen.contains(&UsageEvent::Backspace));
     // The window on a corrected span names the keys as typed.
     f.input.deactivate();
-    f.type_keys("wk3");
+    f.type_keys("18 wk3");
     assert!(f.press(code::DOWN, 0));
     let p = f.input.presentation();
     assert_eq!(p.typed_reading.as_deref(), Some("ㄊㄜˇ"));
@@ -326,15 +335,15 @@ fn corrections_are_marked_and_backspace_puts_them_back() {
     assert_eq!(p.panel_model(None).typed.as_deref(), Some("你打的是 ㄊㄜˇ · ⌫ 還原"));
     f.settings.set("undoCorrectionWithBackspace", Value::Bool(false)).unwrap();
     f.input.deactivate();
-    f.type_keys("wk3");
+    f.type_keys("18 wk3");
     assert!(!f.input.presentation().backspace_reverts);
     assert!(f.press(code::DOWN, 0));
     assert_eq!(f.input.presentation().typed_footer().as_deref(), Some("你打的是 ㄊㄜˇ"));
     // 「標示自動修正」 off: no marks, no footer.
     f.settings.set("showCorrections", Value::Bool(false)).unwrap();
     f.input.deactivate();
-    f.type_keys("wk3");
-    assert_eq!(f.composition(), "乙");
+    f.type_keys("18 wk3");
+    assert_eq!(f.composition(), "八乙");
     assert!(f.input.presentation().corrected.is_empty());
     assert!(f.press(code::DOWN, 0));
     assert_eq!(f.input.presentation().typed_footer(), None);
@@ -503,4 +512,63 @@ fn ctrl_arrows_list_the_neighbouring_character() {
     let mut idle = Fixture::new();
     assert!(!idle.press(code::LEFT, modifier::CONTROL));
     assert!(!idle.press(code::BACKSPACE, modifier::CONTROL), "Ctrl+⌫ deletes the app's word");
+}
+
+#[test]
+fn mixed_words_and_custom_case_are_available_without_switching_mode() {
+    let mut f = Fixture::new();
+    f.type_keys("su3githubsu3");
+    assert_eq!(f.composition(), "你github你");
+    f.press(code::RETURN, 0);
+    f.settings.set("englishNames", Value::from("SomeName，MyLab other")).unwrap();
+    f.type_keys("mylabsu3");
+    assert_eq!(f.composition(), "MyLab你");
+    f.press(code::RETURN, 0);
+    f.settings.set("automaticEnglish", Value::Bool(false)).unwrap();
+    f.type_keys("mylab");
+    assert_ne!(f.composition(), "MyLab");
+}
+
+#[test]
+fn recent_commits_survive_return_but_not_unrelated_fields_or_privacy() {
+    let mut f = Fixture::new();
+    f.input.set_client("editor", Some("我說".to_owned()));
+    f.type_keys("su3");
+    assert!(f.press(code::RETURN, 0));
+    assert!(!f.press(code::RETURN, 0));
+    f.input.set_client("editor", Some(String::new()));
+    f.type_keys("cl3");
+    assert_eq!(f.input.recent_text(), "我說你\n");
+    f.press(code::RETURN, 0);
+    f.input.set_client("editor", Some("另一段".to_owned()));
+    f.type_keys("su3");
+    assert_eq!(f.input.recent_text(), "另一段");
+    f.press(code::RETURN, 0);
+    f.input.set_secure(true);
+    f.input.set_secure(false);
+    f.input.set_client("editor", None);
+    f.type_keys("cl3");
+    assert_eq!(f.input.recent_text(), "");
+    f.press(code::RETURN, 0);
+    f.settings.set("usesRecentCommits", Value::Bool(false)).unwrap();
+    f.input.set_client("editor", Some("明文".to_owned()));
+    f.type_keys("su3");
+    assert_eq!(f.input.recent_text(), "明文");
+    f.press(code::RETURN, 0);
+    f.input.set_client("editor", None);
+    f.type_keys("su3");
+    assert_eq!(f.input.recent_text(), "");
+}
+
+#[test]
+fn pausing_mid_composition_stays_private_until_the_next_one() {
+    let mut f = Fixture::new();
+    f.type_keys("su3");
+    f.input.set_learning_paused(true);
+    f.input.set_learning_paused(false);
+    assert!(f.input.session().learning_suspended());
+    f.press(code::RETURN, 0);
+    assert_eq!(f.input.recent_text(), "");
+    f.type_keys("cl3");
+    assert!(!f.input.session().learning_suspended());
 }

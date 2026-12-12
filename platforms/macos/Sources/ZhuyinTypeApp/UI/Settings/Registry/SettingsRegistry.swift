@@ -174,12 +174,12 @@ enum SettingsRegistry {
                           place: place(.corrections, SettingsRow.fuzzy), demo: "fuzzy", keywords: ["ㄗㄓ", "ㄣㄥ"],
                           read: { .number(Double($0.fuzzySounds.rawValue)) },
                           write: { p, v in if case .number(let raw) = v { p.fuzzySounds = FuzzySounds(rawValue: Int(raw)) } }),
+        toggle("automaticEnglish", "自動辨識英文", place(.choosing, "automaticEnglish"), \.automaticEnglish,
+               detail: { _ in "中文模式下直接輸入英文單字，例如「明天開 meeting」" },
+               keywords: ["中英混打", "英文", "自動辨識"]),
         toggle("usesPrecedingText", "參考游標前的文字", place(.choosing, nil, .context), \.usesPrecedingText, keywords: ["前文"]),
-        toggle("nextWordSuggestions", "送出後列出聯想詞", place(.choosing, SettingsRow.associatedPhrases), \.associatedPhrases,
-               detail: { _ in
-                   "送出後列出常接在後面的詞。先按 ↓ 進入清單，再按詞前面標出的鍵送出；沒按 ↓ 時每個鍵照常輸入（1 仍是 ㄅ）"
-               },
-               keywords: ["聯想", "聯想詞", "下一個詞"]),
+        toggle("usesRecentCommits", "接續已送出的文字", place(.choosing, nil, .context), \.usesRecentCommits,
+               keywords: ["前文", "暫存", "訊息", "聊天"]),
         feature(.typeZhuyin, "打出注音本身"),
         feature(.selectPhrase, "選取加入自訂詞"),
         feature(.deleteAfterCommit, "送出後刪掉重打"),

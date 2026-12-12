@@ -521,10 +521,6 @@ final class CandidateContentView: InputMaterialView {
     enum PinnedMotion { case page, bounce }
     private var layoutIsVertical = true
     private let previewLabel = NSTextField(labelWithString: "")
-    /// 「聯想詞」 above a list of next-word suggestions, so they are not taken for conversions.
-    private let associationLabel = NSTextField(labelWithString: "")
-    /// The label above a passive 聯想詞 list (as `zt_panel::layout::ASSOCIATION_HINT` on Windows and Linux).
-    static let associationHint = "聯想詞・按 ↓ 選擇"
     private let noticeView = NoticeView()
     private let zhuyinButton = ZhuyinHintButton()
     /// 「你打的是 ㄊㄜˇ · ⌫ 還原」 under the list, while it is open on an automatic correction (標示自動修正).
@@ -560,10 +556,6 @@ final class CandidateContentView: InputMaterialView {
         addSubview(rowClip)
         addSubview(previewLabel)
         addSubview(noticeView)
-        associationLabel.textColor = .secondaryLabelColor
-        associationLabel.lineBreakMode = .byTruncatingTail
-        associationLabel.setAccessibilityLabel("聯想詞，按向下鍵選擇")
-        addSubview(associationLabel)
         zhuyinButton.isBordered = false
         zhuyinButton.target = self
         zhuyinButton.action = #selector(chooseZhuyin)
@@ -694,28 +686,14 @@ final class CandidateContentView: InputMaterialView {
             width = max(width, ceil(zhuyinButton.preferredWidth) + padding * 2 + 8)
             y += hintHeight
         }
-        // 聯想詞 have no reading to show: the label takes the reading's place.  Until ↓ enters the list (passive) it
-        // says how to select, and the rows have no key labels: their selection keys still type Zhuyin.
-        let hasAssociation = list?.associated == true && listOpen && !hasHint
-        let passive = hasAssociation && list?.passive == true
-        associationLabel.isHidden = !hasAssociation
-        if hasAssociation {
-            associationLabel.font = .systemFont(ofSize: (fontSize * 0.72).rounded())
-            // The passive text's width either way, so the window keeps its width when ↓ enters the list.
-            associationLabel.stringValue = Self.associationHint
-            width = max(width, ceil(associationLabel.intrinsicContentSize.width) + 28)
-            associationLabel.stringValue = passive ? Self.associationHint : "聯想詞"
-            associationLabel.setAccessibilityLabel(passive ? "聯想詞，按向下鍵選擇" : "聯想詞")
-            y += hintHeight
-        }
         for (offset, row) in rows.enumerated() {
             row.isHidden = offset >= indices.count
             guard offset < indices.count, let list else { row.action = nil; continue }
             let index = indices[offset]
             var candidate = list.items[index]
             if !style.showsAnnotations { candidate.annotation = nil }
-            row.update(candidate: candidate, key: offset < keys.count && !passive ? String(keys[offset]) : "",
-                       fontSize: fontSize, compact: compact, selected: index == list.selection && !list.passive,
+            row.update(candidate: candidate, key: offset < keys.count ? String(keys[offset]) : "",
+                       fontSize: fontSize, compact: compact, selected: index == list.selection,
                        accent: style.accentColor)
             row.action = { [weak self] in self?.onSelect?(index) }
             row.menuAction = { [weak self] event, view in self?.onMenu?(index, event, view) }
@@ -733,9 +711,6 @@ final class CandidateContentView: InputMaterialView {
         width = calculateWidth()
         func applyLayoutAndAnimation() -> NSSize {
             noticeView.frame = NSRect(x: 14, y: padding, width: max(0, width - 28), height: noticeHeight)
-            let labelHeight = ceil(associationLabel.intrinsicContentSize.height)
-            associationLabel.frame = NSRect(x: padding + 8, y: hintY + (hintHeight - labelHeight) / 2,
-                                            width: max(0, width - padding * 2 - 16), height: labelHeight)
             previewLabel.frame = NSRect(x: 14, y: previewY, width: max(0, width - 28), height: rowHeight)
             var x: CGFloat = 0
             // A horizontal list too wide for its room gives up the gaps between candidates before it narrows them, so

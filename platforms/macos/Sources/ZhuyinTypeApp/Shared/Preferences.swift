@@ -96,14 +96,15 @@ final class Preferences: ObservableObject {
             Key.showModeToast: true,
             Key.startInEnglish: false,
             Key.learningEnabled: true,
-            Key.associatedPhrases: false,
             Key.popupCompositionApps: [String](),
             Key.typoTolerance: TypoSetting.standard.rawValue,
             Key.keyOrder: KeyOrderSetting.auto.rawValue,
             Key.candidateAnchor: AnchorSetting.after.rawValue,
             Key.fuzzySounds: 0,
             Key.readingChannel: true,
+            Key.automaticEnglish: true,
             Key.usesPrecedingText: true,
+            Key.usesRecentCommits: true,
             Key.characterForms: CharacterForms.common.rawValue,
             Key.outputScript: OutputScript.traditional.rawValue,
             Key.punctuationKeys: PunctuationKeys.windows.rawValue,
@@ -140,10 +141,6 @@ final class Preferences: ObservableObject {
         static let showModeToast = "showModeToast"
         static let startInEnglish = "startInEnglish"
         static let learningEnabled = "learningEnabled"
-        /// 「送出後列出聯想詞」: after a commit the candidate window lists likely next words.  Off by default.
-        /// Until 0.7.6 it was stored as `associatedPhrases`; 0.7.7 turned it off for everyone once, so that value is not
-        /// read.  Turning it on again is kept under this key.
-        static let associatedPhrases = "nextWordSuggestions"
         /// Bundle identifiers of apps that get the composition in the candidate window instead of inline.  Empty by
         /// default: every app, Electron ones included, gets inline marked text unless the user adds it here.
         static let popupCompositionApps = "popupCompositionApps"
@@ -154,7 +151,11 @@ final class Preferences: ObservableObject {
         /// 「接受常見的其他讀法」: the engine's reading channel (有邊讀邊, 輕聲 typed with its tone, Taiwan readings
         /// in words).  On by default.
         static let readingChannel = "readingChannel"
+        // Personal vocabulary is retained when resetting display and typing preferences.
+        static let englishNames = "englishNames"
+        static let automaticEnglish = "automaticEnglish"
         static let usesPrecedingText = "usesPrecedingText"
+        static let usesRecentCommits = "usesRecentCommits"
         /// Before multiple bindings: one shortcut per command.  Read while `keyBindings` is unset.
         static let shortcuts = "shortcuts"
         static let keyBindings = "keyBindings"
@@ -186,12 +187,12 @@ final class Preferences: ObservableObject {
 
         static let all = [candidateLayout, candidateFontSize, selectionKeys, legacySpaceOpensCandidates, spaceAction,
                           escapeClearsComposition, shiftToggle, showModeToast, startInEnglish, learningEnabled,
-                          popupCompositionApps, typoTolerance, keyOrder, candidateAnchor, fuzzySounds, readingChannel, usesPrecedingText, shortcuts, keyBindings, keyBindingsVersion, pageAtListEdge,
+                          popupCompositionApps, typoTolerance, keyOrder, candidateAnchor, fuzzySounds, readingChannel, automaticEnglish, usesPrecedingText, usesRecentCommits, shortcuts, keyBindings, keyBindingsVersion, pageAtListEdge,
                           characterForms, outputScript, punctuationKeys, candidatesPerPage, candidatePlacement, candidateDensity,
                           showsZhuyinHint, showsAnnotations, showsListSwitches, panelAppearance, panelAnimation,
                           recordsCorrections, recordsCorrectionContext, disabledKeyFeatures, lastShiftSide,
                           recordsUsageStats, accentColor, showCorrections, undoCorrectionWithBackspace,
-                          associatedPhrases, showsUpdateNotes]
+                          showsUpdateNotes]
     }
 
     func resetToDefaults() {
@@ -303,10 +304,6 @@ final class Preferences: ObservableObject {
     var startInEnglish: Bool {
         get { defaults.bool(forKey: Key.startInEnglish) }
         set { defaults.set(newValue, forKey: Key.startInEnglish); changed() }
-    }
-    var associatedPhrases: Bool {
-        get { defaults.bool(forKey: Key.associatedPhrases) }
-        set { defaults.set(newValue, forKey: Key.associatedPhrases); changed() }
     }
     var learningEnabled: Bool {
         get { defaults.bool(forKey: Key.learningEnabled) }
@@ -475,9 +472,24 @@ final class Preferences: ObservableObject {
         changed()
     }
 
+    var englishNames: [String] {
+        get { defaults.stringArray(forKey: Key.englishNames) ?? [] }
+        set { defaults.set(newValue, forKey: Key.englishNames); changed() }
+    }
+
+    var automaticEnglish: Bool {
+        get { defaults.bool(forKey: Key.automaticEnglish) }
+        set { defaults.set(newValue, forKey: Key.automaticEnglish); changed() }
+    }
+
     var usesPrecedingText: Bool {
         get { defaults.bool(forKey: Key.usesPrecedingText) }
         set { defaults.set(newValue, forKey: Key.usesPrecedingText); changed() }
+    }
+
+    var usesRecentCommits: Bool {
+        get { defaults.bool(forKey: Key.usesRecentCommits) }
+        set { defaults.set(newValue, forKey: Key.usesRecentCommits); changed() }
     }
 
     var recordsUsageStats: Bool {

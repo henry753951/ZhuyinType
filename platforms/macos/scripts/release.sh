@@ -43,3 +43,15 @@ cp "$work/appcast.xml" appcast.xml
 cp "$work/ZhuyinType-$version.zip" "$out/"
 find "$work" -name "*.delta" -exec cp {} "$out/" \;
 ls -la "$out"
+
+# Clients with an offline kit receive the same executable and UI, without re-downloading the models.
+core=$(mktemp -d "$PWD/dist/.core-feed.XXXXXX")
+trap 'rm -rf "$core"' EXIT
+platforms/macos/scripts/core-update.sh "$core"
+"$tools/generate_appcast" "${key_args[@]}" \
+    --download-url-prefix "https://github.com/$repository/releases/download/$tag/" \
+    --link "https://github.com/$repository/releases/tag/$tag" \
+    --full-release-notes-url "https://github.com/$repository/blob/main/docs/releases/$tag.md" \
+    --maximum-versions 1 --maximum-deltas 0 -o "$core/appcast.xml" "$core"
+cp "$core/appcast.xml" appcast-core.xml
+cp "$core/ZhuyinType-Core-$version.zip" "$out/"

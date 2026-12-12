@@ -117,6 +117,18 @@ enum SymbolPickerSelfTest {
             try expect(core.symbolPicker?.items.first?.name.isEmpty == false, "a recent symbol has no name")
         }
 
+        test("symbols: secure input and 暫停學習 allow insertion without writing 最近使用") {
+            let (core, client, recent) = session()
+            for paused in [true, false] {
+                _ = press(core, comma, shortcut)
+                core.learningPaused = { paused }
+                core.secureInput = { !paused }
+                core.pickSymbol(at: 0)
+                try expect(!FileManager.default.fileExists(atPath: recent.url.path), "a private symbol was saved")
+            }
+            try expect(client.inserts.count == 2, "privacy suppressed symbol insertion")
+        }
+
         test("symbols: typed keys search; Space in the grid and Return insert; Esc closes; ⌘ keys go to the app") {
             let (core, client, _) = session()
             _ = press(core, comma, shortcut)

@@ -4,6 +4,7 @@ import SwiftUI
 import ZhuyinEngine
 
 private final class FakeTextClient: TextClient {
+    var contextIdentifier: String? = UUID().uuidString
     var bundleIdentifier = "org.zhuyintype.self-test." + UUID().uuidString
     var markedRange = NSRange(location: NSNotFound, length: 0)
     var selectedRange = NSRange(location: 0, length: 0)
@@ -82,7 +83,9 @@ enum ControllerCoreSelfTest {
         }
 
         SymbolPickerSelfTest.run(engine: engine, test: test)
+        PhraseReadingSelfTest.run(test: test)
         ShortcutSelfTest.run(engine: engine, test: test)
+        ModelPackageSelfTest.run(test: test)
 
         test("secure input: nothing is read, remembered or learned") {
             let (core, _) = session()
@@ -142,6 +145,74 @@ enum ControllerCoreSelfTest {
             let count = client.marks.count
             core.render()
             try expect(client.marks.count == count && client.inserts.isEmpty, "clear repeated or committed text")
+        }
+        test("personal English names preserve case and stay local to the composer") {
+            let (core, client) = session()
+            let p = Preferences(defaults: MemorySettingsStorage())
+            p.englishNames = ["PyTorch"]
+            core.composer.setEnglishNames(p.englishNames)
+            type("pytorch", into: core)
+            _ = core.handle(.enter)
+            try expect(client.inserts == ["PyTorch"], "custom spelling ignored")
+            core.composer.setEnglishNames([])
+            type("pytorch", into: core)
+            try expect(core.composer.presentation.text != "PyTorch", "removed name still active")
+        }
+        test("automatic English preserves a shifted name at every key and handles address punctuation") {
+            let (core, client) = session()
+            var typed = ""
+            for key in "Discord" {
+                typed.append(key)
+                _ = core.handle(key.isUppercase ? .shiftedChar(Character(key.lowercased())) : .char(key))
+                try expect(core.composer.presentation.text == typed, "name preview dropped or replaced a key")
+            }
+            _ = core.handle(.enter)
+            type("dev", into: core)
+            _ = core.keyDown(keyCode: 19, modifiers: .shift)
+            type("example.com", into: core)
+            _ = core.handle(.enter)
+            try expect(client.inserts == ["Discord", "dev@example.com"], "mixed text changed before insertion")
+        }
+        test("automatic English between Chinese syllables without a mode change") {
+            for word in ["discord", "github", "hello", "review", "meeting", "test", "api", "chatgpt", "google", "iphone", "openai"] {
+                let (core, client) = session()
+                type("su3cl3" + word + "su3cl3", into: core)
+                try expect(client.inserts.isEmpty && !core.isEnglish, "early commit or mode change")
+                _ = core.handle(.enter)
+                try expect(client.inserts == ["你好" + word + "你好"], "mixed word: \(word) got \(client.inserts)")
+            }
+        }
+        test("automatic English can be disabled and uppercase AI stays literal") {
+            let (core, client) = session()
+            _ = core.handle(.shiftedChar("a"))
+            _ = core.handle(.shiftedChar("i"))
+            _ = core.handle(.enter)
+            try expect(client.inserts == ["AI"], "uppercase AI changed")
+            core.automaticEnglish = false
+            type("discord", into: core)
+            try expect(core.composer.presentation.text != "discord", "preference ignored")
+        }
+        test("automatic English preserves case, word spaces and deletion") {
+            let (core, client) = session()
+            _ = core.handle(.shiftedChar("g"))
+            type("it", into: core)
+            _ = core.handle(.shiftedChar("h"))
+            type("ub", into: core)
+            _ = core.handle(.backspace)
+            type("b hello world", into: core)
+            _ = core.handle(.enter)
+            try expect(client.inserts == ["GitHub hello world"], "English editing: \(client.inserts)")
+        }
+        test("automatic English keeps ambiguous phonetic keys and restores the next composition") {
+            let (core, client) = session()
+            type("ai", into: core)
+            try expect(core.composer.presentation.text == "ㄇㄛ", "ai stole ㄇㄛ")
+            _ = core.handle(.escape)
+            type("hello", into: core)
+            _ = core.handle(.escape)
+            type("su3cl3", into: core)
+            _ = core.handle(.enter)
+            try expect(client.inserts == ["你好"], "English crossed Escape")
         }
         test("Shift tap commits composition before switching mode") {
             let (core, client) = session()
@@ -355,7 +426,71 @@ enum ControllerCoreSelfTest {
                        "after 我們: \(core.composer.presentation.text), alone: \(alone)")
             try expect(core.recentText == "我們", "reranker context \(core.recentText)")
         }
-        test("recent app context survives empty and unavailable documents, including a new controller") {
+        func loadingKey(_ code: UInt16, _ text: String, time: TimeInterval = 1, window: Int = 1) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: time,
+                             windowNumber: window, context: nil, characters: text, charactersIgnoringModifiers: text,
+                             isARepeat: false, keyCode: code)!
+        }
+        test("loading: Return confirms the held composition in the original window before the next word") {
+            let (core, client) = session()
+            var pending = PendingInput()
+            pending.focus(window: 1, isPrivate: false)
+            let enter = loadingKey(36, "\r")
+            try expect(!pending.hold(enter, isPrivate: false), "bare Return was swallowed")
+            for (i, key) in [loadingKey(1, "s"), loadingKey(32, "u"), loadingKey(20, "3"), enter].enumerated() {
+                try expect(pending.hold(key, isPrivate: false), "dropped key \(i)")
+            }
+            try expect(!pending.hold(enter, isPrivate: false), "a second Return cannot be an asynchronous send")
+            pending.focus(window: 2, isPrivate: false)
+            try expect(pending.take(isPrivate: false).isEmpty, "held keys crossed windows")
+            pending.focus(window: 1, isPrivate: false)
+            core.noteWindow(pending.window)
+            PendingInput.replay(pending.take(isPrivate: false), in: core)
+            try expect(client.inserts == ["你"] && !core.composer.isComposing, "Return failed to confirm exactly once")
+            try expect(pending.take(isPrivate: false).isEmpty, "keys were replayed more than once")
+        }
+        test("loading: privacy cancels every window, and back-to-back actions preserve the spelling") {
+            var pending = PendingInput()
+            let key = loadingKey(1, "s")
+            for window in [1, 2] {
+                pending.focus(window: window, isPrivate: false)
+                try expect(pending.hold(key, isPrivate: false), "first letter was dropped")
+            }
+            pending.focus(window: 2, isPrivate: true)
+            try expect(!pending.hold(key, isPrivate: true), "private key was buffered")
+            pending.focus(window: 1, isPrivate: false)
+            try expect(pending.take(isPrivate: false).isEmpty, "a private transition left another window queued")
+            for _ in 0..<64 { try expect(pending.hold(key, isPrivate: false), "buffer filled too soon") }
+            try expect(!pending.hold(key, isPrivate: false), "buffer grew past the limit")
+            let text = pending.take(isPrivate: false).map(\.text).joined()
+            try expect(text == String(repeating: "s", count: 64), "fallback reordered the keys")
+        }
+        test("loading: deduplication requires a timestamp and the same window and client") {
+            var pending = PendingInput()
+            pending.focus(window: 1, isPrivate: false)
+            let zero = loadingKey(1, "s", time: 0)
+            pending.record(zero, handled: true)
+            try expect(pending.duplicate(zero) == nil, "two timestamp-less letters were merged")
+            let key = loadingKey(1, "s")
+            pending.record(key, handled: false)
+            try expect(pending.duplicate(key) == false, "duplicate lost the original pass-through result")
+            pending.focus(window: 2, isPrivate: false)
+            try expect(pending.duplicate(key) == nil, "deduplication crossed windows")
+            pending.record(key, handled: true)
+            pending = PendingInput()
+            try expect(pending.duplicate(key) == nil, "deduplication crossed clients")
+        }
+        test("a window change cannot insert the earlier window's composition") {
+            let (core, client) = session()
+            core.noteWindow(1)
+            type("su3", into: core)
+            core.noteWindow(2)
+            try expect(!core.composer.isComposing && client.inserts.isEmpty, "old composition moved to a new window")
+            type("cl3", into: core)
+            core.commit()
+            try expect(client.inserts == ["好"], "a key from the first window leaked into the next")
+        }
+        test("recent context survives a controller change for the same client") {
             for document: String? in [nil, ""] {
                 let (first, client) = session()
                 for c in "我們" { _ = first.handle(.printed(c)) }
@@ -364,11 +499,80 @@ enum ControllerCoreSelfTest {
                 let expected = first.recentText
                 let (next, nextClient) = session()
                 nextClient.bundleIdentifier = client.bundleIdentifier
+                nextClient.contextIdentifier = client.contextIdentifier
                 nextClient.documentText = document
                 type("g4", into: next)
                 try expect(next.recentText == expected, "lost recent text for document \(String(describing: document))")
                 try expect(!next.recentText.isEmpty, "empty recent context")
             }
+        }
+        test("recent context stays in one text client and window, even inside one app") {
+            for id: String? in [nil, "", "first"] {
+                let (first, client) = session()
+                client.contextIdentifier = id
+                first.noteWindow(12)
+                for c in "我們" { _ = first.handle(.printed(c)) }
+                first.commit()
+                _ = first.handle(.enter)
+                let (other, otherClient) = session()
+                otherClient.bundleIdentifier = client.bundleIdentifier
+                otherClient.contextIdentifier = id == "first" ? "second" : id
+                other.noteWindow(12)
+                type("g4", into: other)
+                try expect(other.recentText.isEmpty, "another client inherited a message")
+                first.noteWindow(34)
+                type("g4", into: first)
+                try expect(first.recentText.isEmpty, "another window inherited a message")
+                first.composer.reset()
+                first.noteWindow(12)
+                type("g4", into: first)
+                try expect(first.recentText == "我們\n", "switching back lost the original message")
+            }
+        }
+        test("快速設定 clears only temporary context, preserving the composition and the visible document") {
+            let (core, client) = session()
+            for c in "我們" { _ = core.handle(.printed(c)) }
+            core.commit()
+            _ = core.handle(.enter)
+            type("su3", into: core)
+            let view = QuickSettingsView(frame: .zero)
+            view.onLink = { link in QuickSettings.open(link) { core.clearRecentContext() } }
+            view.update(.init(english: false, halfWidth: false, simplified: false, learningPaused: false))
+            let row = view.subviews.first { row in
+                row.subviews.contains { ($0 as? NSTextField)?.stringValue == QuickSettings.Link.clearContext.title }
+            }
+            guard let row, let click = NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [],
+                    timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            else { throw Failure(description: "missing clear action") }
+            row.mouseDown(with: click)
+            try expect(core.recentText.isEmpty && core.composer.isComposing && client.inserts == ["我們"],
+                       "clearing context sent or discarded the current composition")
+            core.composer.reset()
+            type("g4", into: core)
+            try expect(core.recentText.isEmpty, "cleared fallback was restored")
+            core.composer.reset()
+            client.documentText = "目前文件"
+            type("su3", into: core)
+            try expect(core.recentText == "目前文件", "clearing context disabled document reading")
+        }
+        test("turning off 接續已送出的文字 still reads the document and drops earlier commits") {
+            let (core, client) = session()
+            for c in "我們" { _ = core.handle(.printed(c)) }
+            core.commit()
+            core.usesRecentCommits = false
+            client.documentText = ""
+            type("g4", into: core)
+            try expect(core.recentText.isEmpty, "disabling carry-over left context")
+            core.commit()
+            _ = core.handle(.enter)
+            client.documentText = "目前文件"
+            type("su3", into: core)
+            try expect(core.recentText == "目前文件", "document reading also stopped")
+            core.commit()
+            core.usesRecentCommits = true
+            client.documentText = nil
+            type("g4", into: core)
+            try expect(core.recentText.isEmpty, "disabled history came back")
         }
         test("fallback context reaches the statistical language model") {
             let (core, client) = session()
@@ -381,6 +585,57 @@ enum ControllerCoreSelfTest {
             type("g4", into: core)
             try expect(core.recentText.hasSuffix("我們") && core.composer.presentation.text == "是",
                        "fallback was not given to setPrecedingText: \(core.composer.presentation.text)")
+        }
+        test("recent context continues after Return confirms, sends or starts a new line") {
+            for (modifiers, document) in [(NSEvent.ModifierFlags(), ""), (.shift, "我們\n"), ([], "我們")] {
+                let (first, client) = session()
+                for c in "我們" { _ = first.handle(.printed(c)) }
+                try expect(first.keyDown(keyCode: 36, modifiers: []), "confirmation escaped to the app")
+                try expect(client.inserts == ["我們"], "confirmation changed the text")
+                // IMK may replace the controller between confirmation and the Return that sends a message.
+                let (next, nextClient) = session()
+                nextClient.bundleIdentifier = client.bundleIdentifier
+                nextClient.contextIdentifier = client.contextIdentifier
+                try expect(!next.keyDown(keyCode: 36, modifiers: modifiers), "send or line break was swallowed")
+                nextClient.documentText = document
+                type("g4", into: next)
+                try expect(next.recentText == "我們\n", "lost or duplicated the last message")
+                try expect(next.composer.presentation.text == "是", "lost language-model history after Return")
+            }
+        }
+        test("recent context follows confirmation and Shift-Return in the same controller") {
+            for (modifiers, handled) in [(NSEvent.ModifierFlags(), true), (.shift, false)] {
+                let (core, client) = session()
+                for c in "我們" { _ = core.handle(.printed(c)) }
+                try expect(core.keyDown(keyCode: 36, modifiers: modifiers) == handled, "wrong Return handling")
+                client.documentText = handled ? "我們" : "我們\n"
+                type("g4", into: core)
+                try expect(core.recentText == client.documentText && core.composer.presentation.text == "是",
+                           "the next composition did not continue the visible prefix")
+            }
+        }
+        test("recent context keeps a blank line as a paragraph boundary") {
+            let (core, client) = session()
+            for c in "我們" { _ = core.handle(.printed(c)) }
+            core.commit()
+            client.documentText = ""
+            _ = core.handle(.enter)
+            _ = core.handle(.enter)
+            type("g4", into: core)
+            try expect(core.recentText == "我們\n\n" && core.composer.presentation.text != "是",
+                       "a new paragraph continued the previous sentence")
+        }
+        test("recent context never caches the visible document across controllers") {
+            let (core, client) = session()
+            client.documentText = "文件內容"
+            for c in "我們" { _ = core.handle(.printed(c)) }
+            core.commit()
+            let (next, nextClient) = session()
+            nextClient.bundleIdentifier = client.bundleIdentifier
+            nextClient.contextIdentifier = client.contextIdentifier
+            nextClient.documentText = ""
+            type("g4", into: next)
+            try expect(next.recentText == "我們", "document content entered the per-app cache")
         }
         test("recent context merges document overlap once and keeps the visible document last") {
             let (core, client) = session()
@@ -396,7 +651,11 @@ enum ControllerCoreSelfTest {
             core.composer.reset()
             client.documentText = "另一段"
             type("su3", into: core)
-            try expect(core.recentText == "測試文字\n另一段", "visible context was not last: \(core.recentText)")
+            try expect(core.recentText == "另一段", "unrelated document inherited a previous field")
+            core.composer.reset()
+            client.documentText = ""
+            type("g4", into: core)
+            try expect(core.recentText.isEmpty, "unrelated fallback survived the document change")
         }
         test("recent context expires from the last commit, not from reading or arrow keys") {
             let (core, client) = session()
@@ -598,45 +857,21 @@ enum ControllerCoreSelfTest {
             try expect(client.inserts == [visible] && hidden && client.marks.isEmpty,
                        "popup commit: visible=\(visible), inserted=\(client.inserts), hidden=\(hidden)")
         }
-        test("聯想詞 after a commit: passive, ⇧1 still types ！, ↓ enters and 1 sends") {
+        test("a commit closes the panel and leaves the next arrow to the app") {
             let (core, client) = session()
-            core.composer.associatedPhrases = true
-            var list: CandidateList?
-            core.showPanel = { candidates, _, _, _, _ in list = candidates }
-            core.hidePanel = { list = nil }
-            func thanks() throws {
-                type("vu,4vu,4", into: core)
-                _ = core.handle(.enter)
-                try expect(client.inserts.last == "謝謝", "commit: \(client.inserts)")
-                guard let shown = list, shown.associated, shown.passive, !shown.items.isEmpty else {
-                    throw Failure(description: "no passive 聯想詞 list after 謝謝: \(String(describing: list))")
-                }
-                try expect(core.composer.presentation.text.isEmpty, "the list left marked text")
-            }
-            try thanks()
-            // ⇧1 (key code 18 with Shift) does what it does with no list (here it composes or sends its symbol).
-            _ = core.keyDown(keyCode: 18, modifiers: .shift)
-            let symbol = core.composer.presentation.text
-            try expect(list?.associated != true && client.inserts == ["謝謝"] && (symbol.isEmpty || symbol == "！" || symbol == "!"),
-                       "⇧1 picked a suggestion: \(client.inserts), composing \(symbol)")
-            _ = core.handle(.escape)
-            _ = core.handle(.escape)
-            // ↓ (key code 125) enters the list; 1 sends the first word.
-            try thanks()
-            let first = list?.items.first?.text ?? ""
-            _ = core.keyDown(keyCode: 125, modifiers: [])
-            try expect(list?.passive == false && list?.selection == 0, "↓ did not enter the list")
-            _ = core.keyDown(keyCode: 18, modifiers: [])
-            try expect(client.inserts.last == first, "1 sent \(client.inserts), expected \(first)")
-            // A Zhuyin key starts a composition and closes any list.
-            type("1", into: core)
-            try expect(core.composer.presentation.text == "ㄅ" && list?.associated != true, "ㄅ did not start a composition")
-            core.composer.associatedPhrases = false
-            _ = core.handle(.escape)
-            _ = core.handle(.escape)
+            var visible = false
+            core.showPanel = { _, _, _, _, _ in visible = true }
+            core.hidePanel = { visible = false }
             type("vu,4vu,4", into: core)
+            _ = core.handle(.down)
+            try expect(visible && core.composer.presentation.candidates != nil, "ordinary candidates did not open")
+            _ = core.handle(.escape)
             _ = core.handle(.enter)
-            try expect(list == nil && core.composer.presentation.isEmpty, "off still listed 聯想詞")
+            try expect(client.inserts == ["謝謝"] && !visible && core.composer.presentation.isEmpty, "panel remained after commit")
+            try expect(!core.keyDown(keyCode: 125, modifiers: []), "↓ was taken after a commit")
+            _ = core.keyDown(keyCode: 18, modifiers: [])
+            try expect(core.composer.presentation.text == "ㄅ", "1 did not start the next composition")
+            try expect(SettingsRegistry.setting("nextWordSuggestions") == nil, "retired setting is still searchable")
         }
         test("Backspace removes one unfinished symbol at a time") {
             let (core, client) = session()
@@ -1112,6 +1347,22 @@ enum ControllerCoreSelfTest {
             try expect(learning.learnedEntries().isEmpty, "learned while paused: \(learning.learnedEntries().map(\.word))")
             try expect(records.all.isEmpty && core.recentText.isEmpty, "recorded or kept text while paused")
             paused = false
+            for action in ["click", "enter", "commit"] {
+                type("su3", into: core)
+                try expect(!core.composer.learningSuspended && core.recentText == "前文", "privacy did not reset")
+                if action == "click" { _ = core.handle(.down) }
+                core.secureInput = { true }
+                switch action {
+                case "click": core.selectCandidate(at: 2)
+                case "enter": _ = core.handle(.enter)
+                default: core.commit()
+                }
+                try expect(core.composer.learningSuspended && core.recentText.isEmpty, "secure transition missed: \(action)")
+                core.secureInput = { false }
+                core.commit()
+                try expect(files() == before && records.all.isEmpty && core.recentText.isEmpty,
+                           "private composition persisted after \(action)")
+            }
             typeAndPick()
             try expect(files() != before, "turned off, learning did not resume")
             try expect(!records.all.isEmpty, "turned off, corrections were not recorded")
@@ -1719,35 +1970,6 @@ enum ControllerCoreSelfTest {
             }
             print("     page change: \(String(format: "%.0f", plain)) µs plain, \(String(format: "%.0f", animated)) µs animated")
             try expect(animated < plain * 1.5 + 150, "animated paging costs \(animated) µs, plain \(plain) µs")
-        }
-
-        test("聯想詞 window: no key labels until ↓ enters the list, the label says how, and the size stays") {
-            _ = NSApplication.shared
-            let content = CandidateContentView(frame: .zero)
-            let window = HeadlessWindow(size: NSSize(width: 300, height: 400))
-            window.isReleasedWhenClosed = false
-            window.contentView = content
-            defer { window.contentView = nil; window.close() }
-            func texts(_ view: NSView) -> [String] {
-                view.subviews.flatMap { sub -> [String] in
-                    if sub.isHidden { return [] }
-                    if let field = sub as? NSTextField { return [field.stringValue] }
-                    if sub.accessibilityRole() == .button, let label = sub.accessibilityLabel() { return [label] }
-                    return texts(sub)
-                }
-            }
-            let items = ["你", "大家"].map { Candidate(text: $0) }
-            let style = CandidateStyle(layout: .vertical)
-            let passive = CandidateList(items: items, pageSize: 9, associated: true, passive: true)
-            let passiveSize = content.update(list: passive, preview: nil, keys: Array("123456789"), style: style)
-            let shown = texts(content)
-            try expect(shown.contains("聯想詞・按 ↓ 選擇") && shown.contains("你") && shown.contains("大家")
-                       && !shown.contains("1，你"), "passive list: \(shown)")
-            let entered = CandidateList(items: items, pageSize: 9, associated: true, passive: false)
-            let enteredSize = content.update(list: entered, preview: nil, keys: Array("123456789"), style: style)
-            let after = texts(content)
-            try expect(after.contains("聯想詞") && after.contains("1，你") && after.contains("2，大家"), "entered list: \(after)")
-            try expect(passiveSize == enteredSize, "↓ resized the window: \(passiveSize) → \(enteredSize)")
         }
 
         test("hover: one row at most; scrolling, paging and leaving clear it") {

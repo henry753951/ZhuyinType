@@ -117,29 +117,85 @@ fn backspace_deletes_when_off_or_later() {
     off.handle(KeyInput::Backspace);
     assert_eq!(text(&off), "八", "the option off: ⌫ deletes");
     let mut later = typed(&e, "wk318 ", true);
-    assert!(!later.presentation().backspace_reverts, "the last key made no correction");
+    assert!(later.presentation().backspace_reverts, "the second syllable supplied context for a correction");
+    later.handle(KeyInput::Left);
+    later.handle(KeyInput::Right);
+    assert!(!later.presentation().backspace_reverts, "moving the cursor ends immediate undo");
     later.handle(KeyInput::Backspace);
-    assert_eq!(text(&later), "乙", "⌫ deletes the last character");
+    assert_eq!(text(&later), "甲", "⌫ deletes the last character");
     let mut typing = typed(&e, "wk31", true);
     assert!(!typing.presentation().backspace_reverts, "a syllable is being typed");
     typing.handle(KeyInput::Backspace);
-    assert_eq!(text(&typing), "乙", "⌫ deletes the unfinished syllable's key");
+    assert_eq!(text(&typing), "甲", "⌫ deletes the unfinished syllable's key");
 }
 
 #[test]
 fn candidate_window_shows_the_typed_reading_and_backspace_reverts() {
     let e = engine();
-    let mut composer = typed(&e, "wk3", true);
+    let mut composer = typed(&e, "18 wk3", true);
     composer.handle(KeyInput::Down);
     assert_eq!(composer.presentation().typed_reading.as_deref(), Some("ㄊㄜˇ"), "你打的是 ㄊㄜˇ");
     composer.handle(KeyInput::Backspace);
     let p = composer.presentation();
     assert!(p.candidates.is_none(), "the window closes");
-    assert_eq!(p.text, "甲");
+    assert_eq!(p.text, "八甲");
     assert!(p.reverted);
     let mut exact = typed(&e, "18 ", true);
     exact.handle(KeyInput::Down);
     assert_eq!(exact.presentation().typed_reading, None, "no correction in the span");
     exact.handle(KeyInput::Backspace);
     assert!(exact.presentation().candidates.is_none() && text(&exact) == "八", "⌫ only closes the window");
+}
+
+#[test]
+fn short_runs_wait_for_context_and_reconsider_after_deletion() {
+    let e =
+        Arc::new(Engine::from_text("ㄊㄜˇ\t甲\t-6\nㄊㄜˋ\t乙\t0\nㄅㄚ\t八\t-2\n", None, None, EngineConfig::default()));
+    let mut c = typed(&e, "wk3", false);
+    assert_eq!(text(&c), "甲");
+    assert!(c.n_best(16).iter().all(|s| !s.corrected()));
+    for expected in ["甲八", "乙八八"] {
+        c.handle(KeyInput::Char('1'));
+        c.handle(KeyInput::Char('8'));
+        c.handle(KeyInput::Space);
+        assert_eq!(text(&c), expected);
+    }
+    for expected in ["甲八", "甲"] {
+        c.handle(KeyInput::Backspace);
+        assert_eq!(text(&c), expected);
+    }
+    assert_eq!(text(&typed(&e, "wk318 ", false)), "甲八", "a cached match for a longer run must not leak");
+    let mut strong = options(false);
+    strong.typo_tolerance = TypoTolerance::Aggressive;
+    c.set_options(strong);
+    for key in [KeyInput::Char('1'), KeyInput::Char('8'), KeyInput::Space] {
+        c.handle(key);
+    }
+    assert_eq!(text(&c), "乙八", "aggressive still discounts a correction with context");
+}
+
+#[test]
+fn literals_separate_the_context_for_automatic_corrections() {
+    let tokens = [
+        CompositionToken::syllable("ㄅㄚ", "18 ", false),
+        CompositionToken::Literal("，".into()),
+        CompositionToken::syllable("ㄊㄜˇ", "wk3", false),
+    ];
+    let request = Request::new(&tokens, &[], TypoTolerance::Standard);
+    let words = engine().convert(&request, &mut None);
+    assert_eq!(&*words.last().unwrap().text, "甲");
+}
+
+#[test]
+fn simultaneous_keys_do_not_turn_an_unknown_first_syllable_into_a_different_word() {
+    let e = Arc::new(Engine::from_text("ㄜˋ\t餓\t0\nㄊㄜˋ\t特\t-2\n", None, None, EngineConfig::default()));
+    let mut c = Composer::new(e, options(true));
+    for k in "ek4".chars() {
+        c.handle_at(KeyInput::Char(k), 1.0);
+    }
+    assert_eq!(text(&c), "ㄍㄜˋ");
+    assert!(c.presentation().corrections.is_empty());
+    assert!(!c.presentation().backspace_reverts);
+    c.handle(KeyInput::Down);
+    assert!(c.presentation().candidates.as_ref().unwrap().items().iter().any(|i| i.text == "餓"));
 }

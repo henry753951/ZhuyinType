@@ -99,6 +99,9 @@ public final class Engine: @unchecked Sendable {
         set { zt_engine_set_fuzzy_sounds(handle, UInt32(truncatingIfNeeded: newValue.rawValue)) }
     }
 
+    /// Both the encyclopedic and chat bigrams loaded as the engine's language model.
+    public var hasCompleteLanguageModels: Bool { zt_engine_has_complete_language_models(handle) }
+
     /// The reading channel (「接受常見的其他讀法」): on by default; off, matching is as without it.
     public var readingChannelEnabled: Bool {
         get { zt_engine_reading_channel_active(handle) }

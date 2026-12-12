@@ -9,6 +9,7 @@ import ZhuyinEngine
 enum EngineHost {
     static let connectionName = "org.zhuyintype.inputmethod.ZhuyinType_Connection"
     static let didLoad = Notification.Name("ZhuyinTypeEngineDidLoad")
+    static let startupFailed = Notification.Name("ZhuyinTypeEngineStartupFailed")
     static let logger = Logger(subsystem: "org.zhuyintype", category: "IMK")
     // Published and read only on the main thread, including the mode shared by this input-method process.
     static private(set) var engine: Engine?
@@ -49,6 +50,7 @@ enum EngineHost {
     static func load() {
         // Static lets initialise on first use: record what was launched now, before any update can replace it.
         _ = (launchedVersion, launchedExecutable)
+        DispatchQueue.global(qos: .userInitiated).async { EnglishWords.prepare() }
         restoreModeAfterRestart()
         observeInputSourceChanges()
         reload()
@@ -68,8 +70,15 @@ enum EngineHost {
         var characters: URL?
     }
 
-    private static func sources() -> Sources? {
-        let bundled = Bundle.main.resourceURL
+    static private(set) var installed = InstalledModels.current()
+
+    private static func sources(using selected: InstalledModels? = installed) -> Sources? {
+        if let root = selected?.root {
+            return Sources(lexicon: root.appendingPathComponent("lexicon.tsv"), chat: root.appendingPathComponent("lm_chat"),
+                           channel: root.appendingPathComponent("channel.bin"), reranker: root.appendingPathComponent("reranker"),
+                           characters: root.appendingPathComponent("v3"))
+        }
+        let bundled = OfflineModels.available ? OfflineModels.root : Bundle.main.resourceURL
         let manager = FileManager.default
         func exists(_ url: URL?, _ file: String) -> URL? {
             guard let url, manager.fileExists(atPath: url.appendingPathComponent(file).path) else { return nil }
@@ -106,18 +115,49 @@ enum EngineHost {
     /// afterwards.
     static func reload() {
         guard !loading else { reloadAgain = true; return }
-        guard let sources = sources() else {
+        loadResources(installed, completion: nil)
+    }
+
+    static func switchResources(to selection: InstalledModels?, completion: @escaping (Bool) -> Void) {
+        guard !loading else { completion(false); return }
+        loadResources(selection, completion: completion)
+    }
+
+    // The personal writer replaces these files atomically. Reject a stale engine if the user
+    // continued editing during the background load rather than overwriting more recent learning.
+    private static func personalFiles() throws -> [String: UInt64] {
+        let files = try FileManager.default.contentsOfDirectory(at: userDirectory, includingPropertiesForKeys: nil)
+        var result: [String: UInt64] = [:]
+        for file in files where file.pathExtension == "tsv" {
+            let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
+            result[file.lastPathComponent] = (attrs[.systemFileNumber] as? NSNumber)?.uint64Value
+        }
+        return result
+    }
+
+    private static func loadResources(_ selection: InstalledModels?, completion: ((Bool) -> Void)?) {
+        guard let sources = sources(using: selection) else {
+            completion?(false)
             logger.error("Engine load failed: missing lexicon")
             return
         }
         loading = true
         let fingerprint = currentFingerprint()
+        let usesBaseline = sources.lexicon.deletingLastPathComponent().path == OfflineModels.root.path
+        let previousChat = Engine.chatModelDirectory
+        let previousChannel = Engine.readingChannel
         // The new engine reads the personal data the old one may still be about to write.
-        flushPersonalData()
+        guard engine?.flushPersonalData() != false else {
+            loading = false
+            completion?(false)
+            logger.error("Resource change deferred: personal data is pending")
+            return
+        }
         DispatchQueue.global(qos: .userInitiated).async {
             let start = Date()
             do {
                 try FileManager.default.createDirectory(at: userDirectory, withIntermediateDirectories: true)
+                let personal = try completion == nil ? nil : personalFiles()
                 Engine.chatModelDirectory = sources.chat
                 // Loaded whenever it is there; 「接受常見的其他讀法」 turns it on or off without a reload.
                 Engine.readingChannel = sources.channel
@@ -130,8 +170,22 @@ enum EngineHost {
                 let charactersStart = Date()
                 let characters = sources.characters.flatMap(loadCharacterModel)
                 let charactersSeconds = characters == nil ? nil : Date().timeIntervalSince(charactersStart)
-                DispatchQueue.main.async {
-                    flushPersonalData()
+                let complete = loaded.hasCompleteLanguageModels && loaded.readingChannelEnabled && neural != nil && characters != nil
+                if !complete && (selection != nil || completion != nil || usesBaseline) {
+                    throw ModelPackage.Failure.incomplete
+                }
+                if complete, let bundled = Bundle.main.resourceURL, sources.lexicon.deletingLastPathComponent().path == bundled.path {
+                    // If disk space is low, Sparkle continues using the full offline distribution.
+                    do { try OfflineModels.preserve(from: bundled) }
+                    catch { logger.error("Could not preserve offline resources") }
+                }
+                try DispatchQueue.main.sync {
+                    if let personal {
+                        guard !isComposing(), engine?.flushPersonalData() != false,
+                              try personalFiles() == personal else { throw ModelPackage.Failure.unavailable }
+                        try InstalledModels.select(selection)
+                    } else { flushPersonalData() }
+                    installed = selection
                     loaded.readingChannelEnabled = Preferences.shared.readingChannel
                     engine = loaded
                     loadDurations = (engineSeconds, rerankerSeconds, charactersSeconds)
@@ -142,11 +196,28 @@ enum EngineHost {
                     loading = false
                     SettingsWindowController.shared.engine = loaded
                     NotificationCenter.default.post(name: didLoad, object: nil)
+                    completion?(true)
                     if reloadAgain { reloadAgain = false; reload() }
                 }
             } catch {
                 logger.error("Engine load failed: \(error.localizedDescription, privacy: .public)")
-                DispatchQueue.main.async { loading = false }
+                Engine.chatModelDirectory = previousChat
+                Engine.readingChannel = previousChannel
+                DispatchQueue.main.async {
+                    loading = false
+                    completion?(false)
+                    if usesBaseline {
+                        OfflineModels.reject()
+                        if completion == nil { reload() }
+                    } else if selection != nil && completion == nil {
+                        // A previously installed pack can become unreadable after an OS update.
+                        do { try InstalledModels.select(nil) }
+                        catch { logger.error("Could not clear unreadable resource selection") }
+                        installed = nil
+                        reload()
+                    } else if reloadAgain { reloadAgain = false; reload() }
+                    if engine == nil && !loading { NotificationCenter.default.post(name: startupFailed, object: nil) }
+                }
             }
         }
     }

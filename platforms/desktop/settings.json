@@ -405,14 +405,31 @@
     "detail": "依前文選字，並調整成口語或書面的用語"
   },
   {
-    "key": "nextWordSuggestions",
-    "title": "送出後列出聯想詞",
-    "page": "choosing",
-    "group": "聯想詞",
+    "key": "usesRecentCommits",
+    "title": "接續最近送出的文字",
+    "page": "context",
+    "group": "",
     "kind": "toggle",
-    "default": false,
-    "detail": "送出後列出常接在後面的詞。先按 ↓ 進入清單，再按詞前面標出的鍵送出；沒按 ↓ 時每個鍵照常輸入（1 仍是 ㄅ）",
-    "anchor": "nextWordSuggestions"
+    "default": true,
+    "detail": "輸入框清空後，最多再參考 1 分鐘。關閉後只使用游標前可讀取的文字。"
+  },
+  {
+    "key": "automaticEnglish",
+    "title": "自動辨識英文",
+    "page": "choosing",
+    "group": "中英混打",
+    "kind": "toggle",
+    "default": true,
+    "detail": "在中文模式直接打英文單字，接著打注音。需要改回原文或注音時，按 ↓ 選擇。"
+  },
+  {
+    "key": "englishNames",
+    "title": "英文專名",
+    "page": "choosing",
+    "group": "中英混打",
+    "kind": "text",
+    "default": "",
+    "detail": "混打時套用指定的大小寫"
   },
   {
     "key": "feature.typeZhuyin",

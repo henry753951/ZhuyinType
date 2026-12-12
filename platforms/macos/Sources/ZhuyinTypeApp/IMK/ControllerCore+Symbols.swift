@@ -78,11 +78,12 @@ extension ControllerCore {
     }
 
     /// Sends `symbol` into the field as a picked candidate is sent, and starts a new sentence after it.  Recent
-    /// symbols are not kept from a password field.
+    /// symbols are not kept under secure input or while learning is paused.
     private func insertSymbol(_ symbol: String) {
+        let privateInput = learnsNothing
         closeSymbolPicker()
         render(commit: symbol)
         breakContext()
-        if !secureInput(), let symbolSource { recentSymbols?.push(symbol, source: symbolSource) }
+        if !privateInput, let symbolSource { recentSymbols?.push(symbol, source: symbolSource) }
     }
 }

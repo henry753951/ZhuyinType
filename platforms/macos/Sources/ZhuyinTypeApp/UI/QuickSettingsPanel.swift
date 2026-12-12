@@ -54,10 +54,11 @@ enum QuickSettings {
     /// The links under the switches.  `symbols` is the hook for a symbol picker: shown only once one registers
     /// (`QuickSettings.openSymbols`).
     enum Link: CaseIterable {
-        case settings, words, symbols
+        case clearContext, settings, words, symbols
 
         var title: String {
             switch self {
+            case .clearContext: return "清除暫存前文"
             case .settings: return "設定…"
             case .words: return "自訂詞與學到的詞…"
             case .symbols: return "符號…"
@@ -70,8 +71,9 @@ enum QuickSettings {
 
     static var links: [Link] { Link.allCases.filter { $0 != .symbols || openSymbols != nil } }
 
-    static func open(_ link: Link) {
+    static func open(_ link: Link, clearContext: () -> Void) {
         switch link {
+        case .clearContext: clearContext()
         case .settings: SettingsWindowController.shared.show()
         case .words: SettingsWindowController.shared.show(SettingsPlace(.words))
         case .symbols: openSymbols?()
@@ -192,6 +194,7 @@ final class QuickSettingsPanel {
     var state: (() -> QuickSettings.State)?
     var onToggle: ((QuickSettings.Item) -> Void)?
 
+    var onClearContext: (() -> Void)?
     private let content = QuickSettingsView(frame: .zero)
     private lazy var surface = InputSurface(content: content)
     private lazy var panel = InputPanel(content: surface)
@@ -225,7 +228,7 @@ final class QuickSettingsPanel {
         }
         content.onLink = { [weak self] link in
             self?.hide()
-            QuickSettings.open(link)
+            QuickSettings.open(link) { self?.onClearContext?() }
         }
         let size = content.update(state)
         surface.fitContent()

@@ -692,6 +692,19 @@ void zt_composer_set_character_scores_in_list(ZtComposer *composer, bool in_list
 // `composer` is a live handle.
 void zt_composer_set_freezes_on_pick(ZtComposer *composer, bool freezes);
 
+// Replace local English spellings with one ASCII word per line.
+//
+// # Safety
+// `composer` is a live handle and `names` is a C string.
+void zt_composer_set_english_names(ZtComposer *composer, const char *names);
+
+// Local English lookup. The callback receives ASCII bytes valid only for its duration.
+//
+// # Safety
+// The composer is live. The callback must remain valid until replaced or the composer is freed,
+// and must not call back into this composer.
+void zt_composer_set_english_lookup(ZtComposer *composer, bool (*lookup)(const uint8_t*, size_t));
+
 // Next-word suggestions (聯想詞) after each commit: on or off (the default).
 //
 // # Safety
@@ -820,6 +833,12 @@ void zt_engine_set_fuzzy_sounds(const ZtEngine *engine, uint32_t fuzzy);
 void zt_engine_set_reading_channel_enabled(const ZtEngine *engine,
                                            bool on);
 
+// Whether both the encyclopedic and chat bigrams loaded as a mixture.
+//
+// # Safety
+// `engine` is a live handle or NULL.
+bool zt_engine_has_complete_language_models(const ZtEngine *engine);
+
 // Whether the reading channel is loaded (`ZtEngineConfig.reading_channel`) and on.
 //
 // # Safety
@@ -866,7 +885,9 @@ ZtPhraseList *zt_engine_learned_entries(const ZtEngine *engine);
 //
 // # Safety
 // `engine` is a live handle; `phrases` and `learned` are NULL or writable.
-void zt_engine_word_counts(const ZtEngine *engine, size_t *phrases, size_t *learned);
+void zt_engine_word_counts(const ZtEngine *engine,
+                           size_t *phrases,
+                           size_t *learned);
 
 // Words excluded from learning.
 //
@@ -1089,6 +1110,43 @@ size_t zt_strings_count(const ZtStrings *strings);
 // `strings` is a view passed to the running callback.
 char *zt_strings_get(const ZtStrings *strings, size_t index);
 
+// `text` in simplified characters (`zhuyin_core::simplified`): the same length in UTF-16 units, so offsets into
+// the traditional text stay valid.  NULL for NULL or invalid UTF-8; free the result with `zt_string_free`.
+//
+// # Safety
+// `text` is NULL or a NUL-terminated string.
+char *zt_to_simplified(const char *text);
+
+// Every category of the picker except 最近使用, as JSON:
+// `[{"id":"punctuation","title":"常用標點","symbols":[{"text":"，","name":"逗號"},…]},…]`.  Free with
+// [`zt_string_free`](crate::zt_string_free).
+char *zt_symbols_categories_json(void);
+
+// The symbols matching `query` (raw standard-layout keys, Zhuyin, Chinese or English), best first, at most
+// `limit`, as a JSON array of `{"text","name"}`.  NULL `query` is empty.
+//
+// # Safety
+// `query` is NULL or a NUL-terminated string.
+char *zt_symbols_search_json(const char *query,
+                             size_t limit);
+
+// How `query` is shown in the picker: Zhuyin when the keys decode, otherwise as typed.
+//
+// # Safety
+// `query` is NULL or a NUL-terminated string.
+char *zt_symbols_display_query(const char *query);
+
+// The recent list's stored text (`stored`, NULL for none) after `symbol` was inserted: one symbol per line, newest
+// first, at most [`zt_symbols_recent_capacity`].
+//
+// # Safety
+// `stored` and `symbol` are NULL or NUL-terminated strings.
+char *zt_symbols_recent_push(const char *stored,
+                             const char *symbol);
+
+// The most symbols the recent list keeps.
+size_t zt_symbols_recent_capacity(void);
+
 // Whether `action` (0 block, 1 forget, 2 add a custom word) applies to candidate `index` of the open list; a
 // negative `index` is the highlighted candidate.  None applies with no list open.
 //
@@ -1130,42 +1188,6 @@ ZtPhraseList *zt_engine_blocked_entries(const ZtEngine *engine);
 // # Safety
 // `engine` is a live handle; the strings are C strings.
 void zt_engine_unblock(const ZtEngine *engine, const char *word, const char *reading);
-// `text` in simplified characters (`zhuyin_core::simplified`): the same length in UTF-16 units, so offsets into
-// the traditional text stay valid.  NULL for NULL or invalid UTF-8; free the result with `zt_string_free`.
-//
-// # Safety
-// `text` is NULL or a NUL-terminated string.
-char *zt_to_simplified(const char *text);
-
-// Every category of the picker except 最近使用, as JSON:
-// `[{"id":"punctuation","title":"常用標點","symbols":[{"text":"，","name":"逗號"},…]},…]`.  Free with
-// [`zt_string_free`](crate::zt_string_free).
-char *zt_symbols_categories_json(void);
-
-// The symbols matching `query` (raw standard-layout keys, Zhuyin, Chinese or English), best first, at most
-// `limit`, as a JSON array of `{"text","name"}`.  NULL `query` is empty.
-//
-// # Safety
-// `query` is NULL or a NUL-terminated string.
-char *zt_symbols_search_json(const char *query,
-                             size_t limit);
-
-// How `query` is shown in the picker: Zhuyin when the keys decode, otherwise as typed.
-//
-// # Safety
-// `query` is NULL or a NUL-terminated string.
-char *zt_symbols_display_query(const char *query);
-
-// The recent list's stored text (`stored`, NULL for none) after `symbol` was inserted: one symbol per line, newest
-// first, at most [`zt_symbols_recent_capacity`].
-//
-// # Safety
-// `stored` and `symbol` are NULL or NUL-terminated strings.
-char *zt_symbols_recent_push(const char *stored,
-                             const char *symbol);
-
-// The most symbols the recent list keeps.
-size_t zt_symbols_recent_capacity(void);
 
 #ifdef __cplusplus
 }  // extern "C"

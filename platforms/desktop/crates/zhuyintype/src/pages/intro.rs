@@ -335,10 +335,10 @@ fn features(cx: &App) -> Vec<Feature> {
         (false, true) => "；按 ⌫ 還原修正",
         (false, false) => "",
     };
-    let associated = if settings.bool("nextWordSuggestions") {
-        "送出後列出常接在後面的詞，按 ↓ 進入清單再選。"
+    let mixed = if settings.bool("automaticEnglish") {
+        "中文模式下可以直接打英文。需要改回原文或注音時，按 ↓ 選擇。"
     } else {
-        "開啟後，送出時列出常接在後面的詞，按 ↓ 進入清單再選。"
+        "開啟「自動辨識英文」後，打中文和英文單字時不必切換模式。"
     };
     let word_actions = match (key("blockCandidate"), key("addCandidatePhrase")) {
         (Some(block), Some(add)) => format!("在候選字上按右鍵，或按 {block} 不要再推薦、{add} 加入自訂詞。"),
@@ -369,11 +369,11 @@ fn features(cx: &App) -> Vec<Feature> {
         ),
         card(
             "依前文選字",
-            "參考游標前最多 128 個字，並接續同一個 App 最近 1 分鐘的前文。".into(),
+            "參考游標前最多 128 個字，也可以接續最近 1 分鐘送出的文字。".into(),
             IconName::TextAlignStart,
             "前文",
         ),
-        card("聯想詞", associated.into(), IconName::MessageSquareText, "選字"),
+        card("中英混打", mixed.into(), IconName::MessageSquareText, "選字"),
         card(
             "記住你的用法",
             "選過的字詞下次直接採用；資料只存在這台電腦，也可以暫停學習。".into(),

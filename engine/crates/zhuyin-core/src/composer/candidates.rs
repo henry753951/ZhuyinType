@@ -1,3 +1,4 @@
+use super::Snapshot;
 use crate::conversion::FixedWord;
 
 // An open window always has at least one choice and a selection within it.
@@ -5,6 +6,9 @@ use crate::conversion::FixedWord;
 pub(super) struct CandidateWindow(Option<Open>);
 
 struct Open {
+    // A spelling and its phonetic interpretation can occupy different numbers of tokens.
+    // Keep their replacements only for the lifetime of this particular window.
+    mixed: Vec<(usize, Snapshot)>,
     choices: Vec<FixedWord>,
     selection: usize,
     target: usize,
@@ -23,6 +27,7 @@ impl CandidateWindow {
         literal: bool,
     ) {
         self.0 = (!choices.is_empty()).then_some(Open {
+            mixed: vec![],
             choices,
             selection: 0,
             target,
@@ -97,5 +102,30 @@ impl CandidateWindow {
         let last = count.checked_sub(1)?;
         let next = if forward { w.target.saturating_add(1).min(last) } else { w.target.saturating_sub(1) };
         (next != w.target).then_some(next)
+    }
+}
+
+impl CandidateWindow {
+    pub(super) fn open_spelling(&mut self, first: FixedWord, current: Snapshot) {
+        let target = first.range.start;
+        self.open(vec![first], target, false, false, true);
+        self.0.as_mut().expect("open candidate list").mixed.push((0, current));
+    }
+
+    pub(super) fn insert_spelling(&mut self, index: usize, choice: FixedWord, replacement: Snapshot) {
+        let w = self.0.as_mut().expect("open candidate list");
+        debug_assert!(w.mixed.last().is_none_or(|(previous, _)| *previous < index));
+        w.choices.insert(index, choice);
+        w.mixed.push((index, replacement));
+    }
+
+    pub(super) fn has_spellings(&self) -> bool {
+        self.0.as_ref().is_some_and(|w| !w.mixed.is_empty())
+    }
+
+    pub(super) fn take_spelling(&mut self, index: usize) -> Option<Snapshot> {
+        let w = self.0.as_mut()?;
+        let i = w.mixed.iter().position(|(n, _)| *n == index)?;
+        Some(w.mixed.swap_remove(i).1)
     }
 }

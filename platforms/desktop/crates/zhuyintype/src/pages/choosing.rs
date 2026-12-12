@@ -1,20 +1,26 @@
 //! 「選字」 page and its sub-page 前文 (`context`), with the ⓘ card of 游標在句中時改 (macOS `ChoosingPane`,
-//! `ContextPane.swift`; `AnchorInfo`, `OptionDemos`): 轉換 (游標在句中時改, 台／臺, 繁／簡), 前文 and 聯想詞.
+//! `ContextPane.swift`; `AnchorInfo`, `OptionDemos`): 轉換 (游標在句中時改, 台／臺, 繁／簡), 中英混打 and 前文.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Focusable as _, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use serde_json::Value;
 
 use super::Page;
 use crate::app;
 use crate::theme::{self, size, space, text};
+use crate::ui::actions::{ButtonKind, push_button, setting_switch_when};
+use crate::ui::alert::{AlertButton, alert};
+use crate::ui::content::text_input;
 use crate::ui::demo::{
     DemoFrame, InfoContent, Segment, SegmentStyle, block, choice_demo, demo_line, field, mini_demo, play_pause,
     story_clock,
@@ -62,6 +68,23 @@ fn choosing_page(cx: &App) -> AnyElement {
                 .row(setting_row("characterForms", cx).trailing(segments("characterForms", cx)))
                 .row(setting_row("outputScript", cx).trailing(segments("outputScript", cx))),
         )
+        .child(
+            section("中英混打").row(setting_row("automaticEnglish", cx)).row(
+                row("row-englishNames", "英文專名")
+                    .anchor("englishNames")
+                    .subtitle("混打時套用指定的大小寫")
+                    .value(format!("{} 個詞", settings.string("englishNames").split_whitespace().count()))
+                    .marked(settings.is_customised("englishNames"))
+                    .trailing(push_button(
+                        "edit-english-names",
+                        "編輯…",
+                        ButtonKind::Normal,
+                        true,
+                        |_, window, cx| edit_english_names(None, window, cx),
+                        cx,
+                    )),
+            ),
+        )
         .child(section("前文").row(drill_row(
             Page::Choosing,
             "context",
@@ -69,8 +92,50 @@ fn choosing_page(cx: &App) -> AnyElement {
             "依前文選字；只在記憶體中",
             if settings.bool("usesPrecedingText") { "開啟" } else { "關閉" },
         )))
-        .child(section("聯想詞").row(setting_row("nextWordSuggestions", cx)))
         .into_any_element()
+}
+
+fn edit_english_names(retry: Option<String>, window: &mut Window, cx: &mut App) {
+    let problem = retry.is_some();
+    let current = retry.unwrap_or_else(|| app::settings(cx).string("englishNames"));
+    let input = cx.new(|cx| InputState::new(window, cx).placeholder("例如 GitHub MyLab").default_value(current));
+    let focus = Rc::new(Cell::new(true));
+    let field = input.clone();
+    alert("英文專名")
+        .message(if problem {
+            "每個專名限 2 到 40 個英文字母，請勿重複。每個詞只能保留一種大小寫。"
+        } else {
+            "每個專名可用 2 到 40 個英文字母，以空白或逗號分隔。刪除全部文字即可清空。"
+        })
+        .width(440.)
+        .content(move |window, cx| {
+            if focus.replace(false) {
+                field.focus_handle(cx).focus(window, cx);
+            }
+            text_input(&field).into_any_element()
+        })
+        .buttons([
+            AlertButton::cancel(),
+            AlertButton::new("儲存", move |window, cx| {
+                let text = input.read(cx).value().to_string();
+                let words: Vec<_> = text
+                    .split(|c: char| c.is_whitespace() || matches!(c, ',' | '，'))
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                let mut seen = std::collections::HashSet::new();
+                if words.iter().any(|s| {
+                    !(2..=40).contains(&s.len())
+                        || !s.bytes().all(|b| b.is_ascii_alphabetic())
+                        || !seen.insert(s.to_ascii_lowercase())
+                }) {
+                    window.defer(cx, move |window, cx| edit_english_names(Some(text), window, cx));
+                    return;
+                }
+                app::set_setting("englishNames", Value::from(words.join(" ")), cx);
+            })
+            .default(),
+        ])
+        .show(window, cx);
 }
 
 /// A choice setting as segments (台／臺).
@@ -91,10 +156,15 @@ fn segments(key: &'static str, cx: &App) -> impl IntoElement {
 
 fn context_page(cx: &App) -> AnyElement {
     let on = app::settings(cx).bool("usesPrecedingText");
+    let recent = on && app::settings(cx).bool("usesRecentCommits");
     let fact = |id: &'static str, title: &'static str, value: String| row(id, title).value(value).wrap_value(true);
     v().gap(size::SECTION_GAP)
         .child(section("").bare().first().row(block(ContextIllustration)))
-        .child(section("").row(setting_row("usesPrecedingText", cx)))
+        .child(
+            section("")
+                .row(setting_row("usesPrecedingText", cx))
+                .row(setting_row("usesRecentCommits", cx).trailing(setting_switch_when("usesRecentCommits", on, cx))),
+        )
         .child(
             section("讀取與保留")
                 .row(fact(
@@ -105,13 +175,13 @@ fn context_page(cx: &App) -> AnyElement {
                 .row(fact(
                     "fact-kept",
                     "送出的字",
-                    if on {
+                    if recent {
                         format!("接在前文後面，保留最近 {CONTEXT_KEPT} 個字")
                     } else {
-                        "不保留前文".to_owned()
+                        "不保留送出的文字".to_owned()
                     },
                 ))
-                .when(on, |this| {
+                .when(recent, |this| {
                     this.row(fact(
                         "fact-app",
                         "同一個 App",

@@ -4,6 +4,12 @@ Linux 與 Windows 的前端是一個 Rust 行程：用 [GPUI](https://www.gpui.r
 
 **功能與版面和 macOS 版相同**：頁面、區塊、設定列、子頁面、嚮導步驟、候選字視窗的各種樣式與頁面之間的連結，順序與文字都一樣（`platforms/macos/Sources/ZhuyinTypeApp/UI/`）。視覺是 ZhuyinType 自己的一套現代設計語言（`crates/zhuyintype/src/theme.rs` 的 token），不模仿 macOS，也不模仿 Windows 原生外觀：暖色中性的表面、單色線條圖示、以細分隔線區隔設定列而不是填色卡片、強調色只用在少數地方，拉丁文字與數字用內嵌的 Inter，中文用系統字型。動態沿用 macOS 版的節奏（140 ms 翻頁、子頁面推入與返回）。macOS 版維持原生外觀，不受影響。視窗不使用系統邊框：標題列與視窗按鈕由 App 自己繪製，和 Discord、Claude 桌面版一樣。
 
+## 自動混打與前文
+
+Windows 與 Linux 以 `zt-core` 接上共用組字器，從 `resources/english-common.txt` 內嵌常用英文，另支援使用者指定專名。macOS 另有可用的系統字典，三端在未收錄的詞上可能有差異。舊版送出後的聯想詞設定已停用。讀音欄支援鍵盤轉注音，也可以點選注音。
+
+前文依連線、輸入欄位識別和 App 分開。60 秒內可接續本次輸入的文字。讀到沒有重疊的其他文件時捨棄舊前文，私密輸入暫停學習。不同頻道若重用相同輸入框，可以關閉「接續已送出的文字」。
+
 ## 目錄
 
 ```text

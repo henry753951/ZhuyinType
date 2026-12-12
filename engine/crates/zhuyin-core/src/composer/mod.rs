@@ -6,6 +6,11 @@
 
 mod association;
 mod candidates;
+mod english;
+mod english_candidates;
+mod english_identifiers;
+mod english_names;
+pub use english::EnglishLookup;
 mod key_order;
 mod scoring;
 mod word_actions;
@@ -219,6 +224,9 @@ pub struct Composer {
     key_time: Option<f64>,
     run: Vec<Key>,
     run_tokens: usize,
+    english_lookup: Option<EnglishLookup>,
+    english_names: HashMap<String, String>,
+    letters: Option<english::Letters>,
     /// The composition before and right after the last backtick: pressing it again or Esc, with nothing changed in
     /// between, puts the syllables back.
     literal_undo: Option<(Snapshot, Snapshot)>,
@@ -328,6 +336,9 @@ impl Composer {
             key_time: None,
             run: vec![],
             run_tokens: 0,
+            english_lookup: None,
+            english_names: HashMap::new(),
+            letters: None,
             literal_undo: None,
             leading_history: LanguageModelHistory::default(),
             leading_words: vec![],
@@ -562,6 +573,7 @@ impl Composer {
     /// Handles a key.
     pub fn handle(&mut self, key: KeyInput) -> KeyResult {
         if let Some(result) = self.prediction_key(key) {
+            self.letters = None;
             debug_assert!(self.invariants_hold());
             return result;
         }
@@ -570,8 +582,11 @@ impl Composer {
         let tracks = self.options.undo_correction_with_backspace;
         let before = if tracks { self.corrected_words() } else { vec![] };
         let mut result = match undo {
-            Some(range) if key == KeyInput::Backspace && self.revert_on_backspace(&range) => KeyResult::CONSUMED,
-            _ => self.process(key),
+            Some(range) if key == KeyInput::Backspace && self.revert_on_backspace(&range) => {
+                self.letters = None;
+                KeyResult::CONSUMED
+            }
+            _ => self.process_mixed(key),
         };
         if tracks && !self.reverted && key != KeyInput::Backspace {
             // The correction this key made appear, the last if several did.
@@ -995,6 +1010,9 @@ impl Composer {
             debug_assert!(self.invariants_hold());
             return KeyResult::CONSUMED;
         };
+        if self.pick_mixed_candidate(index) {
+            return KeyResult::CONSUMED;
+        }
         if let Some(order) = self.order_choice.take_if(|order| order.word == choice) {
             self.apply_order_choice(&order);
             self.close_candidates();
@@ -1213,6 +1231,7 @@ impl Composer {
 
     /// Clears the composition without committing or learning.
     pub fn reset(&mut self) {
+        self.letters = None;
         self.correction_undo = None;
         self.settle_run();
         self.tokens.clear();
@@ -1297,6 +1316,8 @@ impl Composer {
             self.options.key_decoder
         };
         let engine = &self.engine;
+        let first = settled.last().and_then(CompositionToken::reading).is_none();
+        let run = keys;
         let decoder = KeyDecoder::new(method, self.tuning.decoder_costs, |reading: &str, keys: &str| {
             if engine.is_valid_syllable(reading) {
                 return Some(0.0);
@@ -1304,13 +1325,22 @@ impl Composer {
             if tolerance == TypoTolerance::Off {
                 return None;
             }
-            engine.alternatives(keys).first().map(|a| a.cost * tolerance.cost_multiplier())
+            let correction = engine.alternatives(keys);
+            let cost = correction.first()?.cost * tolerance.cost_multiplier();
+            // With no context, keeping the entire first syllable as Zhuyin should beat dropping a
+            // fast keystroke. A later syllable decodes these same keys again at their usual cost.
+            let as_typed = first && keys.len() == run.len() && keys.chars().eq(run.iter().map(|k| k.character));
+            Some(if as_typed { 0.0 } else { cost })
         })
         .with_repairs(repairs);
         let splits = decoder.decode(keys, 6);
         let cheapest = splits.first()?;
         if !cheapest.cost.is_finite() {
             return None;
+        }
+        // Keep an unambiguous first syllable intact. A later syllable will reconsider the whole run.
+        if first && cheapest.cost == 0.0 && cheapest.syllables.len() == 1 {
+            return Some(cheapest.clone());
         }
         // With an unfinished syllable the model sees fewer syllables of one split than of the other, so they are
         // compared only between as many.
@@ -1517,6 +1547,9 @@ impl Composer {
         let text = self.shown(&(0..cut));
         self.record_commit(cut, &text);
         self.delete(0..cut);
+        if self.letters.as_mut().is_some_and(|letters| !letters.trim_head(cut)) {
+            self.letters = None;
+        }
         // The rest keeps its words until it is converted again after the head (with the key).
         self.conversion = self
             .conversion
@@ -1878,6 +1911,9 @@ impl Composer {
             }
             ranges.push(range);
         }
+        // When the reading itself is still shown, offer manual corrections right in the list.
+        let list_corrections = self.options.typo_list_only
+            || self.tokens[target].reading().is_some_and(|r| self.converted(&(target..target + 1)) == r);
         let mut head: Option<FixedWord> = None;
         let mut exact: Vec<FixedWord> = vec![];
         let mut corrected: Vec<FixedWord> = vec![];
@@ -1920,7 +1956,7 @@ impl Composer {
             all_matches.extend(restored);
             let mut ranked: Vec<(&Match, f64)> = all_matches
                 .iter()
-                .filter(|m| tolerant || self.options.typo_list_only || m.annotation.is_none())
+                .filter(|m| tolerant || list_corrections || m.annotation.is_none())
                 .map(|m| (m, self.engine.score(&m.entry, &reading, history)))
                 .collect();
             let compare = |a: &(&Match, f64), b: &(&Match, f64)| {
@@ -1998,7 +2034,7 @@ impl Composer {
         let mut choices: Vec<FixedWord> = vec![];
         let ordered = head.into_iter().chain(order).chain(if tolerant {
             corrected.into_iter().chain(exact).collect::<Vec<_>>()
-        } else if self.options.typo_list_only {
+        } else if list_corrections {
             // Nothing is corrected as shown, so the list offers the corrections after the words as typed.
             exact.into_iter().chain(corrected).collect()
         } else {

@@ -8,6 +8,8 @@ protocol TextClient: AnyObject {
     var markedRange: NSRange { get }
     var selectedRange: NSRange { get }
     var bundleIdentifier: String { get }
+    /// Opaque text-input session ID. A missing ID never authorizes sharing text with another controller.
+    var contextIdentifier: String? { get }
     func caretRect(cursorIndex: Int) -> NSRect
     /// Whether the focus is a place to type: the app reports a selection, a composition or the caret's line.  False in
     /// games and other windows without a text field, where Shift is not a mode switch.
@@ -21,6 +23,7 @@ protocol TextClient: AnyObject {
 }
 
 extension TextClient {
+    var contextIdentifier: String? { nil }
     func selectedText(maxLength: Int) -> String? { nil }
 }
 
@@ -88,41 +91,85 @@ final class ControllerCore {
     private let insertionRange = NSRange(location: NSNotFound, length: 0)
 
     /// The text before the insertion point as far as the input method knows it, which the reranker reads: the app's own
-    /// text when a composition starts, otherwise what was committed in this app within `contextWindow`.
+    /// text when a composition starts, otherwise what was committed in this input session within `contextWindow`.
     private(set) var recentText = ""
-    private var recentTime = Date.distantPast
     /// What a full composition committed by itself during the key being handled, not yet inserted: the models read it
     /// after `recentText` while the rest is converted again.  Empty under secure input.
     private var sentDuringKey = ""
-    /// The composition started under secure input (the composer's `learningSuspended`, kept here so the commit
+    /// The composition encountered secure input (the composer's `learningSuspended`, kept here so the commit
     /// listener need not ask the composer while it is busy).
     private var secureComposition = false
     /// The text before the composition, as the models read it.
     private var modelContext: String { recentText + sentDuringKey }
-    /// Read the app's text before the insertion point and remember commits per app (a setting).
+    /// Read the app's text before the insertion point and remember commits per input session (a setting).
     var usesPrecedingText = true {
-        didSet {
-            if !usesPrecedingText && oldValue {
-                recentText = ""
-                Self.appContext.removeAll()
-                composer.breakContext()
-            }
-        }
+        didSet { if oldValue && !usesPrecedingText { disableCachedContext() } }
     }
-    /// How long what was committed in an app stays context once typing there stops.
+    /// With this switch off, use only the visible document, never prior messages from an empty input field.
+    var usesRecentCommits = true {
+        didSet { if oldValue && !usesRecentCommits { disableCachedContext() } }
+    }
+    private func disableCachedContext() {
+        Self.appContext.removeAll()
+        recentText = ""
+        sentDuringKey = ""
+        breakContext()
+    }
+    /// How long what was committed in an input session stays context once typing there stops.
     static let contextWindow: TimeInterval = 60
     /// Characters read from the app before the insertion point, and kept as context: the character model reads up to
     /// 255, the reranker its last 24.
     static let contextRead = 128
     static let contextKept = 255
-    /// Per app, what was last committed there: context across fields and focus changes, for `contextWindow`.
-    private static var appContext: [String: (text: String, time: Date)] = [:]
+    /// Include the window when reported. A client may own several windows. Neither ID is a chat channel ID.
+    private struct ContextKey: Hashable {
+        let app: String
+        let session: String
+        let window: Int
+    }
+    private var windowNumber = 0
+    private let fallbackSession = UUID().uuidString
+    private var contextKey: ContextKey {
+        let id = client.contextIdentifier ?? ""
+        return ContextKey(app: client.bundleIdentifier, session: id.isEmpty ? fallbackSession : id, window: windowNumber)
+    }
+    private static var appContext: [ContextKey: (text: String, time: Date)] = [:]
+
+    func noteWindow(_ number: Int) {
+        guard max(0, number) != windowNumber else { return }
+        // The previous window already owns its marked text. Do not insert it into the new client.
+        if composer.isComposing {
+            composer.reset()
+            lastMark = nil
+            hidePanel?()
+        }
+        closeSymbolPicker()
+        heldShifts.removeAll()
+        shiftTap = nil
+        windowNumber = max(0, number)
+        recentText = ""
+        sentDuringKey = ""
+        breakContext()
+    }
+
+    /// Clear only transient context. The next composition may still read the current document.
+    func clearRecentContext() {
+        Self.appContext.removeValue(forKey: contextKey)
+        recentText = ""
+        sentDuringKey = ""
+        breakContext()
+        if composer.isComposing { render() }
+    }
     var now: () -> Date = Date.init
+    var automaticEnglish = true {
+        didSet { if automaticEnglish != oldValue { composer.setAutomaticEnglish(automaticEnglish) } }
+    }
 
     init(engine: Engine, client: TextClient, options: ComposerOptions, isEnglish: Bool,
          reranker: NeuralReranker? = nil, characterModel: SyllableScorer? = nil) {
         self.composer = Composer(engine: engine, options: options)
         self.composer.punctuationWidth = .full
+        self.composer.setAutomaticEnglish(true)
         self.client = client
         self.isEnglish = isEnglish
         // A full composition commits its head before converting the rest: the head is text before the rest.
@@ -229,6 +276,7 @@ final class ControllerCore {
     func handle(_ key: KeyInput, time: TimeInterval? = nil) -> Bool {
         guard !rendering else { return false }
         if !composer.isComposing, Self.startsComposition(key) { prepareContext() }
+        else { suspendIfPrivate() }
         // With 「送出後刪掉重打」 off, ⌫ on sent text is an ordinary key for the app: the next composition starts a
         // sentence and nothing is learned from retyping.
         if key == .backspace, !composer.isComposing, disabledFeatures.contains(.deleteAfterCommit) { composer.breakContext() }
@@ -238,7 +286,7 @@ final class ControllerCore {
                                              secure: composer.learningSuspended || learnsNothing)
         let result = time.map { composer.handle(key, at: $0) } ?? composer.handle(key)
         if let move = Self.listMove(key, vertical: composer.options.verticalList), let old = before.candidates,
-           let new = composer.presentation.candidates, !old.passive, old.items.count == new.items.count, old.pageSize == new.pageSize,
+           let new = composer.presentation.candidates, old.items.count == new.items.count, old.pageSize == new.pageSize,
            move.page ? old.page == new.page : old.selection == new.selection {
             listEdge?(move.direction)
         }
@@ -250,11 +298,10 @@ final class ControllerCore {
         if !result.handled {
             // Keys the app receives extend or trim the text before the insertion point.  Others (arrows, shortcuts)
             // may move it; the next composition reads the app again, or the remembered text ages out.
-            if !(0...Self.contextWindow).contains(now().timeIntervalSince(recentTime)) { recentText = "" }
             switch key {
-            case .backspace: recentText = String(recentText.dropLast()); remember()
-            case .space: recentText += " "; remember()
-            case .enter, .shiftEnter: recentText += "\n"; remember()
+            case .backspace: remember { String($0.dropLast()) }
+            case .space: remember { $0.isEmpty ? "" : $0 + " " }
+            case .enter, .shiftEnter: remember { $0.isEmpty ? "" : $0 + "\n" }
             default: break
             }
         }
@@ -268,6 +315,7 @@ final class ControllerCore {
         let arrow: KeyInput = delta < 0 ? .left : .right
         guard let list = composer.presentation.candidates, !composer.options.verticalList else { return handle(arrow, time: time) }
         let reopen: KeyInput = list.singleCharacter ? .shiftDown : list.tolerant == true ? .shiftUp : .down
+        suspendIfPrivate()
         _ = composer.handle(.escape)
         _ = composer.handle(arrow)
         _ = composer.handle(reopen)
@@ -296,7 +344,7 @@ final class ControllerCore {
         }
     }
 
-    /// Before a composition starts: the app's text before the insertion point, or what was committed in this app
+    /// Before a composition starts: the app's text before the insertion point, or what was committed in this input session
     /// recently.  The composer continues its last words; the reranker reads all of it.
     private func prepareContext() {
         // Secure input (a password field, or an app protecting what is typed): no text is read or remembered, and
@@ -306,27 +354,48 @@ final class ControllerCore {
         if secureComposition || !usesPrecedingText {
             recentText = ""
             sentDuringKey = ""
-            Self.appContext.removeValue(forKey: client.bundleIdentifier)
+            Self.appContext.removeValue(forKey: contextKey)
             composer.breakContext()
             return
         }
         let time = now()
         Self.appContext = Self.appContext.filter { (0...Self.contextWindow).contains(time.timeIntervalSince($0.value.time)) }
-        let saved = client.bundleIdentifier.isEmpty ? nil : Self.appContext[client.bundleIdentifier]
-        recentTime = saved?.time ?? .distantPast
+        let key = contextKey
+        let saved = usesRecentCommits ? Self.appContext[key] : nil
         let before = client.textBeforeInsertion(maxLength: Self.contextRead) ?? ""
-        recentText = String(Self.joinedContext(saved?.text ?? "", before).suffix(Self.contextKept))
-        composer.setPrecedingText(recentText)
+        guard let joined = Self.joinedContext(saved?.text ?? "", before) else {
+            // A different visible prefix can mean the user changed conversations within one input session.
+            // Discard the stale fallback too, so it cannot reappear when the new field becomes empty.
+            Self.appContext.removeValue(forKey: key)
+            recentText = String(before.suffix(Self.contextKept))
+            breakContext()
+            composer.setPrecedingText(recentText)
+            return
+        }
+        recentText = String(joined.suffix(Self.contextKept))
+        // A single Return often sends a chat message. Keep its boundary for the neural models, but let
+        // the word history continue. A blank line, punctuation or space still starts a new sentence.
+        if let saved, saved.text.hasSuffix("\n"), recentText.hasSuffix(saved.text) {
+            composer.setPrecedingText(String(recentText.dropLast()))
+        } else {
+            composer.setPrecedingText(recentText)
+        }
     }
 
     /// The same text may be both a recent commit and the app's document; include their overlap only once.
-    private static func joinedContext(_ recent: String, _ before: String) -> String {
+    private static func joinedContext(_ recent: String, _ before: String) -> String? {
         if recent.isEmpty || before.hasSuffix(recent) { return before }
         if before.isEmpty || recent.hasSuffix(before) { return recent }
+        // A web client may still report the previous message before it clears its field.
+        if recent.hasSuffix("\n") {
+            let sent = recent.dropLast()
+            if sent.hasSuffix(before) { return recent }
+            if before.hasSuffix(sent) { return before + "\n" }
+        }
         for length in stride(from: min(recent.count, before.count), through: 1, by: -1) {
             if recent.suffix(length) == before.prefix(length) { return recent + before.dropFirst(length) }
         }
-        return recent + "\n" + before
+        return nil
     }
 
     private func observe(_ input: CorrectionRecorder.Input, before: Presentation, commit: String?, handled: Bool,
@@ -346,16 +415,23 @@ final class ControllerCore {
     var learningPaused: () -> Bool = { QuickSettings.learningPaused }
     /// Secure input or 暫停學習: typing works, but no text is read or remembered, nothing is learned and no correction
     /// is recorded — what a private field gets on Linux and Windows.
-    private var learnsNothing: Bool { secureInput() || learningPaused() }
+    var learnsNothing: Bool { secureInput() || learningPaused() }
 
     /// 暫停學習 was switched: a composition already started stops learning at once; resuming applies from the next one.
     func learningPauseChanged() {
-        guard learningPaused(), !secureComposition else { return }
+        suspendIfPrivate()
+    }
+
+    /// Secure input can start between keystrokes. Suspend before the engine learns from a pick or commit,
+    /// and keep the whole composition private even if secure input ends before it is sent.
+    private func suspendIfPrivate() {
+        guard !secureComposition, learnsNothing else { return }
         secureComposition = true
         composer.learningSuspended = true
         recentText = ""
         sentDuringKey = ""
-        Self.appContext.removeValue(forKey: client.bundleIdentifier)
+        Self.appContext.removeValue(forKey: contextKey)
+        breakContext()
     }
 
     /// 中／英 from 快速設定 or the input menu; like a Shift tap, the composition is sent first.
@@ -388,20 +464,34 @@ final class ControllerCore {
         return list
     }
 
-    private func remember() {
+    /// Apply edits to this app's own commits only. The document read by prepareContext may contain text
+    /// from someone else, and must not follow the user into another field.
+    private func remember(_ edit: (String) -> String) {
         guard !secureComposition, !learnsNothing, usesPrecedingText else {
             recentText = ""
-            Self.appContext.removeValue(forKey: client.bundleIdentifier)
+            Self.appContext.removeValue(forKey: contextKey)
             return
         }
-        recentText = String(recentText.suffix(Self.contextKept))
-        recentTime = now()
-        if !client.bundleIdentifier.isEmpty { Self.appContext[client.bundleIdentifier] = (recentText, recentTime) }
+        let key = contextKey
+        let time = now()
+        guard usesRecentCommits else {
+            Self.appContext.removeValue(forKey: key)
+            recentText = composer.isComposing ? String(edit(recentText).suffix(Self.contextKept)) : ""
+            return
+        }
+        let saved = Self.appContext[key].flatMap { entry in
+            (0...Self.contextWindow).contains(time.timeIntervalSince(entry.time)) ? entry.text : nil
+        } ?? ""
+        let committed = String(edit(saved).suffix(Self.contextKept))
+        if !key.app.isEmpty { Self.appContext[key] = committed.isEmpty ? nil : (committed, time) }
+        // Auto-committing a head must not discard the document while the rest is still being composed.
+        recentText = composer.isComposing ? String(edit(recentText).suffix(Self.contextKept)) : committed
     }
 
     func selectCandidate(at index: Int) {
         guard !rendering, let list = composer.presentation.candidates,
               list.items.indices.contains(index) else { return }
+        suspendIfPrivate()
         let before = composer.presentation
         let candidate = recorder?.candidate(for: .click(index: index), composer: composer,
                                              secure: composer.learningSuspended || learnsNothing)
@@ -420,6 +510,7 @@ final class ControllerCore {
     /// The candidate window switches between words for the keys as typed and typing corrections.
     func toggleCorrections() {
         guard !rendering else { return }
+        suspendIfPrivate()
         let before = composer.presentation
         composer.toggleCorrections()
         render()
@@ -501,6 +592,7 @@ final class ControllerCore {
 
     func commit() {
         guard !rendering else { return }
+        suspendIfPrivate()
         let before = composer.presentation
         let text = composer.commitAll()
         let commit = preservingVisibleSuffix(text, visible: before.text)
@@ -522,8 +614,7 @@ final class ControllerCore {
         sentDuringKey = ""
         if let commit, !commit.isEmpty {
             client.insertText(shown(commit), replacementRange: insertionRange)
-            recentText += commit
-            remember()
+            remember { $0 + commit }
             lastMark = nil // insertText replaces the old marked range, even if the next string is identical.
         }
 
@@ -580,8 +671,7 @@ final class ControllerCore {
                 lastMark = mark
             }
         }
-        // 聯想詞 are listed after a commit, with nothing composed.
-        if !p.text.isEmpty || p.candidates?.associated == true, p.candidates != nil || popup || p.notice != nil {
+        if !p.text.isEmpty, p.candidates != nil || popup || p.notice != nil {
             showPanel?(shown(p.candidates), popup ? shown(p.text) : nil, client.caretRect(cursorIndex: p.cursor),
                        wordActionNotice(p.notice, listOpen: p.candidates != nil), p.zhuyinHint)
         } else {

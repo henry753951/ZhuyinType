@@ -90,21 +90,29 @@ fn last_scalars(text: &str, count: usize) -> String {
 
 /// The same text may be both a recent commit and the app's document; their overlap is included once (macOS
 /// `ControllerCore.joinedContext`).
-fn joined_context(recent: &str, before: &str) -> String {
+fn joined_context(recent: &str, before: &str) -> Option<String> {
     if recent.is_empty() || before.ends_with(recent) {
-        return before.to_owned();
+        return Some(before.to_owned());
     }
     if before.is_empty() || recent.ends_with(before) {
-        return recent.to_owned();
+        return Some(recent.to_owned());
+    }
+    if let Some(sent) = recent.strip_suffix('\n') {
+        if sent.ends_with(before) {
+            return Some(recent.to_owned());
+        }
+        if !sent.is_empty() && before.ends_with(sent) {
+            return Some(format!("{before}\n"));
+        }
     }
     let r: Vec<char> = recent.chars().collect();
     let b: Vec<char> = before.chars().collect();
     for length in (1..=r.len().min(b.len())).rev() {
         if r[r.len() - length..] == b[..length] {
-            return format!("{recent}{}", b[length..].iter().collect::<String>());
+            return Some(format!("{recent}{}", b[length..].iter().collect::<String>()));
         }
     }
-    format!("{recent}\n{before}")
+    None
 }
 
 /// How `input` moves through an open list, for keys that stop at its ends: the direction and whether it turns pages
@@ -302,8 +310,10 @@ impl InputController {
         if let Some(recorder) = &mut self.recorder {
             recorder.break_context();
         }
-        let source = self.symbols.clone();
-        self.recent_symbols.push(source.as_ref(), text);
+        if !self.secure && !self.unlearned() {
+            let source = self.symbols.clone();
+            self.recent_symbols.push(source.as_ref(), text);
+        }
     }
 
     /// A key while the picker is open: it takes every key (the picker's key again closes it).
@@ -358,8 +368,13 @@ impl InputController {
             log::warn!("settings refused by the engine: {error}");
         }
         self.shift_tap = None;
-        if !self.settings.bool("usesPrecedingText") {
+        if !self.settings.bool("usesPrecedingText") || !self.settings.bool("usesRecentCommits") {
             self.app_context.clear();
+            self.recent_text.clear();
+            if !self.settings.bool("usesPrecedingText") {
+                self.client_before = None;
+            }
+            let _ = self.session.break_context();
         }
         if !self.secure && self.english() && self.session.ready() && self.session.composing() {
             self.pass_through();
@@ -406,7 +421,7 @@ impl InputController {
             return;
         }
         self.events.push(ControllerEvent::Commit(self.output(text).into_owned()));
-        if self.secure || self.unlearned() {
+        if self.secure || self.unlearned() || self.session.learning_suspended() {
             return;
         }
         self.recent_text.push_str(text);
@@ -414,7 +429,11 @@ impl InputController {
     }
 
     fn remember(&mut self) {
-        if self.secure || self.unlearned() || !self.settings.bool("usesPrecedingText") {
+        if self.secure
+            || self.unlearned()
+            || !self.settings.bool("usesPrecedingText")
+            || !self.settings.bool("usesRecentCommits")
+        {
             self.recent_text.clear();
             self.app_context.remove(&self.app);
             return;
@@ -427,37 +446,29 @@ impl InputController {
     /// Before a composition starts: the app's text before the insertion point, joined with what was sent in this app
     /// within the window (macOS `ControllerCore.prepareContext`).
     fn prepare_context(&mut self) {
-        // Secure input and private fields: no text is read or remembered, and nothing is learned from this
-        // composition.
-        if self.secure || self.unlearned() {
+        let private = self.secure || self.unlearned();
+        let _ = self.session.set_learning_suspended(private);
+        if private || !self.settings.bool("usesPrecedingText") {
             self.recent_text.clear();
-            if self.unlearned() && self.session.ready() {
-                let _ = self.session.set_preceding_text("");
-            }
+            self.client_before = None;
+            self.app_context.remove(&self.app);
+            let _ = self.session.break_context();
             return;
         }
-        let time = (self.now)();
-        if time - self.recent_time > CONTEXT_WINDOW_MS {
-            self.recent_text.clear();
+        let now = (self.now)();
+        self.app_context.retain(|_, (_, time)| (0..=CONTEXT_WINDOW_MS).contains(&(now.saturating_sub(*time))));
+        let saved = self.app_context.get(&self.app).map(|(text, _)| text.as_str()).unwrap_or_default();
+        let before = last_scalars(self.client_before.take().as_deref().unwrap_or_default(), CONTEXT_READ);
+        let joined = joined_context(saved, &before);
+        let sent = saved.ends_with('\n') && joined.as_ref().is_some_and(|text| text.ends_with(saved));
+        if joined.is_none() || (saved.is_empty() && before.is_empty()) {
+            // A different document or an expired window must not leave the old language history active.
+            self.app_context.remove(&self.app);
+            let _ = self.session.break_context();
         }
-        if !self.settings.bool("usesPrecedingText") {
-            return;
-        }
-        let saved = self
-            .app_context
-            .get(&self.app)
-            .filter(|(_, at)| (0..=CONTEXT_WINDOW_MS).contains(&(time - *at)))
-            .map(|(text, _)| text.clone());
-        let base = match (saved, &self.client_before) {
-            (None, None) => self.recent_text.clone(),
-            (saved, before) => joined_context(
-                saved.as_deref().unwrap_or_default(),
-                &last_scalars(before.as_deref().unwrap_or_default(), CONTEXT_READ),
-            ),
-        };
-        self.recent_text = last_scalars(&base, CONTEXT_KEPT);
-        let _ = self.session.set_preceding_text(&self.recent_text);
-        self.recent_time = time;
+        self.recent_text = last_scalars(joined.as_deref().unwrap_or(&before), CONTEXT_KEPT);
+        let _ = self.session.set_context(&self.recent_text, sent);
+        self.recent_time = now;
     }
 
     /// Sends everything composed (a key for the app arrived); the key itself goes to the app.
@@ -518,7 +529,10 @@ impl InputController {
         let commit = self.preserving_visible(outcome.commit, &before);
         self.committed(&commit);
         self.observe(observed, &before, &commit, outcome.handled, outcome.elapsed_ms, candidate, time);
-        if !outcome.handled && !self.secure && !self.unlearned() {
+        if !outcome.handled && !self.secure && !self.unlearned() && !self.session.learning_suspended() {
+            if !(0..=CONTEXT_WINDOW_MS).contains(&((self.now)().saturating_sub(self.recent_time))) {
+                self.recent_text.clear();
+            }
             // Keys the app receives extend or trim the text before the insertion point.
             match input {
                 KeyInput::Backspace => {
@@ -912,6 +926,9 @@ impl InputController {
         self.secure = secure;
         if secure {
             self.recent_text.clear();
+            self.client_before = None;
+            self.app_context.remove(&self.app);
+            let _ = self.session.break_context();
             if self.usage.last_key.is_some()
                 && let Some(sink) = &self.usage_sink
                 && self.settings.bool("recordsUsageStats")
@@ -982,10 +999,13 @@ impl InputController {
         let unlearned = self.unlearned();
         if unlearned {
             self.recent_text.clear();
+            self.client_before = None;
             self.app_context.remove(&self.app);
+            let _ = self.session.break_context();
         }
         if self.session.ready() {
-            let _ = self.session.set_learning_suspended(self.secure || unlearned);
+            let private = self.secure || unlearned || (self.session.composing() && self.session.learning_suspended());
+            let _ = self.session.set_learning_suspended(private);
         }
     }
 
@@ -1079,7 +1099,8 @@ impl InputController {
             self.recent_text.clear();
             self.recent_time = i64::MIN / 2;
         }
-        self.client_before = before;
+        self.client_before =
+            if self.secure || self.unlearned() || !self.settings.bool("usesPrecedingText") { None } else { before };
     }
 
     /// The platform's Caps Lock state.
@@ -1156,7 +1177,7 @@ impl InputController {
         let after = self.session.presentation().clone();
         if recording {
             // Private fields and 暫停學習 keep no correction log, as secure input.
-            let secure = self.secure || self.unlearned();
+            let secure = self.secure || self.unlearned() || self.session.learning_suspended();
             let context = self.recent_text.clone();
             if let Some(recorder) = &mut self.recorder {
                 recorder.observe(&input, before, &after, commit, handled, secure, candidate, time, &move || {
@@ -1314,10 +1335,12 @@ mod tests {
 
     #[test]
     fn joins_context_once() {
-        assert_eq!(joined_context("", "我說"), "我說");
-        assert_eq!(joined_context("我說你好", "你好"), "我說你好");
-        assert_eq!(joined_context("我說你好", "你好嗎"), "我說你好嗎");
-        assert_eq!(joined_context("甲", "乙"), "甲\n乙");
+        assert_eq!(joined_context("", "我說").as_deref(), Some("我說"));
+        assert_eq!(joined_context("我說你好", "你好").as_deref(), Some("我說你好"));
+        assert_eq!(joined_context("我說你好", "你好嗎").as_deref(), Some("我說你好嗎"));
+        assert_eq!(joined_context("你好\n", "你好").as_deref(), Some("你好\n"));
+        assert_eq!(joined_context("你好\n", "我說你好").as_deref(), Some("我說你好\n"));
+        assert_eq!(joined_context("甲", "乙"), None);
         assert_eq!(last_scalars("一二三", 2), "二三");
     }
 }

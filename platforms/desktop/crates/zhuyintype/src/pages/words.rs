@@ -4,7 +4,7 @@
 
 pub(crate) mod data;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -17,6 +17,7 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement, PathPromptOptions, Render, SharedString, Styled, Subscription, WeakEntity, Window,
 };
+use zhuyin_core::keyboard;
 use zt_core::engine::Phrase;
 
 use super::{Page, links};
@@ -242,7 +243,7 @@ impl WordsPage {
     fn commit_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(sheet) = self.sheet.take() else { return };
         let word = sheet.word.read(cx).value().trim().to_owned();
-        let reading = sheet.reading.read(cx).value().split_whitespace().collect::<Vec<_>>().join(" ");
+        let reading = plain_reading(&sheet.reading.read(cx).value()).split_whitespace().collect::<Vec<_>>().join(" ");
         let result = match &sheet.editing {
             Some(old) => data::edit_phrase(&old.title, old.detail.as_deref().unwrap_or_default(), &word, &reading, cx),
             None => data::add_phrase(&word, &reading, cx),
@@ -252,8 +253,7 @@ impl WordsPage {
                 self.seen = Some((data::revision(cx), data::available(cx)));
                 self.reload(Some(format!("{reading}\t{word}").into()), None, cx);
             }
-            Err(error) => {
-                log::info!("adding phrase {word} {reading}: {error:#}");
+            Err(_) => {
                 let page = cx.entity().downgrade();
                 let editing = sheet.editing.clone();
                 // What is wrong, in the form itself when it can say; otherwise 「無法加入」.
@@ -582,25 +582,35 @@ fn open_sheet(
     let adding = editing.is_none();
     entity.update(cx, |page, cx| {
         let target = reading_input.clone();
+        // Only update a program-supplied reading. A manually corrected pronunciation, including a
+        // value restored by the validation dialog, is independent of the lexicon's first guess.
+        let suggested = RefCell::new(String::new());
         let word_events = cx.subscribe_in(&word_input, window, move |page, input, event, window, cx| match event {
             InputEvent::Change => {
                 let word = input.read(cx).value().trim().to_owned();
                 let readings = data::readings(&word, cx);
                 let current = target.read(cx).value().to_string();
-                if let Some(first) = readings.first()
-                    && !readings.contains(&current)
-                {
-                    let first = first.clone();
-                    target.update(cx, |input, cx| input.set_value(first, window, cx));
+                if current.is_empty() || current == *suggested.borrow() {
+                    let first = readings.into_iter().next().unwrap_or_default();
+                    suggested.replace(first.clone());
+                    if first != current {
+                        target.update(cx, |input, cx| input.set_value(first, window, cx));
+                    }
                 }
             }
             InputEvent::PressEnter { .. } => submit_sheet(page, window, cx),
             _ => {}
         });
-        let reading_events = cx.subscribe_in(&reading_input, window, |page, _, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                submit_sheet(page, window, cx);
+        let reading_events = cx.subscribe_in(&reading_input, window, |page, field, event, window, cx| match event {
+            InputEvent::Change => {
+                let raw = field.read(cx).value().to_string();
+                let converted = plain_reading(&raw);
+                if raw != converted {
+                    field.update(cx, |input, cx| input.set_value(converted, window, cx));
+                }
             }
+            InputEvent::PressEnter { .. } => submit_sheet(page, window, cx),
+            _ => {}
         });
         page.sheet = Some(PhraseSheet {
             word: word_input.clone(),
@@ -612,14 +622,18 @@ fn open_sheet(
     let commit_page = page.clone();
     let first_frame = Rc::new(Cell::new(true));
     let (fields_word, fields_reading) = (word_input.clone(), reading_input.clone());
+    let keyboard_open = Rc::new(Cell::new(false));
     alert(if adding { "加入自訂詞" } else { "編輯自訂詞" })
-        .message(problem.map_or_else(|| "自訂詞在選字時優先列出。".to_owned(), |problem| format!("{problem}。")))
-        .width(420.)
+        .message(problem.map_or_else(
+            || "讀音可直接用英數鍵打注音，或點選注音鍵盤。用空白分隔音節。".to_owned(),
+            |problem| format!("{problem}。"),
+        ))
+        .width(480.)
         .content(move |window, cx| {
             if first_frame.replace(false) {
                 fields_word.focus_handle(cx).focus(window, cx);
             }
-            sheet_fields(&fields_word, &fields_reading, window, cx)
+            sheet_fields(&fields_word, &fields_reading, &keyboard_open, cx)
         })
         .buttons([
             AlertButton::cancel(),
@@ -634,7 +648,7 @@ fn open_sheet(
 fn sheet_fields(
     word: &Entity<InputState>,
     reading: &Entity<InputState>,
-    _window: &mut Window,
+    keyboard_open: &Rc<Cell<bool>>,
     cx: &mut App,
 ) -> AnyElement {
     let readings = data::readings(word.read(cx).value().trim(), cx);
@@ -660,6 +674,7 @@ fn sheet_fields(
         .child(labelled("詞：", text_input(word), cx))
         .child(labelled("讀音：", text_input(reading), cx))
         .children(chips_row)
+        .child(reading_keyboard(reading, keyboard_open, cx))
         .into_any_element()
 }
 
@@ -686,4 +701,90 @@ fn show_invalid(
             .default(),
         ])
         .show(window, cx);
+}
+
+// The reading editor never calls Composer: even a spelling that is an English word is raw Zhuyin.
+// Leave already-entered symbols and unknown text alone so users can correct pasted input.
+fn plain_reading(text: &str) -> String {
+    let mut result = String::new();
+    for key in text.chars() {
+        if let Some(tone) = keyboard::tone(key) {
+            if result.ends_with(keyboard::is_tone_mark) {
+                result.pop();
+            }
+            result.push_str(tone);
+        } else if let Some(symbol) = keyboard::symbol(key.to_ascii_lowercase()) {
+            if result.ends_with(keyboard::is_tone_mark) && !result.ends_with(" ˙") && result != "˙" {
+                result.push(' ');
+            }
+            result.push(symbol);
+        } else {
+            result.push(if key.is_whitespace() { ' ' } else { key });
+        }
+    }
+    result
+}
+
+// Some native input methods handle physical keys before a GPUI edit receives them. The same
+// layout also works by click, without changing the operating system's active input source.
+fn reading_keyboard(reading: &Entity<InputState>, open: &Rc<Cell<bool>>, cx: &App) -> impl IntoElement {
+    let toggle = open.clone();
+    let mut rows = v().gap(FIELD_GAP).child(under_fields(chips([chip(
+        "toggle-reading-keyboard",
+        if open.get() { "收起注音鍵盤" } else { "注音鍵盤" },
+        open.get(),
+        move |_, _, cx| {
+            toggle.set(!toggle.get());
+            cx.refresh_windows();
+        },
+        cx,
+    )
+    .into_any_element()])));
+    if open.get() {
+        for row in ["1234567890", "qwertyuiop", "asdfghjkl;", "zxcvbnm,./", "- 〈×"] {
+            rows = rows.child(chips(row.chars().map(|key| {
+                let target = reading.clone();
+                let label = match key {
+                    ' ' => "空白".to_owned(),
+                    '〈' => "刪除".to_owned(),
+                    '×' => "清空".to_owned(),
+                    _ => plain_reading(&key.to_string()),
+                };
+                chip(
+                    SharedString::from(format!("reading-key-{key}")),
+                    label,
+                    false,
+                    move |_, window, cx| {
+                        let mut text = target.read(cx).value().to_string();
+                        match key {
+                            '〈' => {
+                                text.pop();
+                            }
+                            '×' => text.clear(),
+                            _ => text.push(key),
+                        }
+                        target.update(cx, |input, cx| input.set_value(plain_reading(&text), window, cx));
+                        cx.refresh_windows();
+                    },
+                    cx,
+                )
+                .into_any_element()
+            })));
+        }
+    }
+    rows
+}
+
+#[cfg(test)]
+mod reading_tests {
+    use super::plain_reading;
+    #[test]
+    fn standard_keys_are_raw_symbols_even_for_english_words() {
+        assert_eq!(plain_reading("AI"), "ㄇㄛ");
+        assert_eq!(plain_reading("su3cl3"), "ㄋㄧˇ ㄏㄠˇ");
+        assert_eq!(plain_reading("wu0 u"), "ㄊㄧㄢ ㄧ");
+        assert_eq!(plain_reading("su34"), "ㄋㄧˋ");
+        assert_eq!(plain_reading("7a8"), "˙ㄇㄚ");
+        assert_eq!(plain_reading("ㄋㄧˇ\nㄏㄠˇ"), "ㄋㄧˇ ㄏㄠˇ");
+    }
 }

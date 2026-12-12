@@ -212,18 +212,26 @@ def main() -> int:
                 else:
                     verifier.check(f"{name} {path.name}", path, entry["signature"], entry["length"])
 
-        appcast = fetch_main("appcast.xml", f"<sparkle:shortVersionString>{version}<")
-        items = appcast.split("<item>")[1:]
-        shown = re.search(r"<sparkle:shortVersionString>(.*?)<", items[0]) if items else None
-        (ok if shown and shown.group(1) == version else fail)(f"appcast.xml names {shown and shown.group(1)}")
-        for tag_text in re.findall(r"<enclosure\b[^>]*>", items[0] if items else ""):
-            attributes = dict(re.findall(r'([\w:]+)="([^"]*)"', tag_text))
-            path = assets / attributes.get("url", "").rsplit("/", 1)[-1]
-            signature = attributes.get("sparkle:edSignature")
-            if not signature or not path.exists():
-                fail(f"appcast {path.name}: no signature or not in the release")
-            else:
-                verifier.check(f"appcast {path.name}", path, signature, int(attributes.get("length", "-1")))
+        feeds = {"appcast.xml": f"ZhuyinType-{version}.zip"}
+        core_zip = f"ZhuyinType-Core-{version}.zip"
+        if (assets / core_zip).is_file():
+            feeds["appcast-core.xml"] = core_zip
+        for feed_name, expected_zip in feeds.items():
+            appcast = fetch_main(feed_name, f"<sparkle:shortVersionString>{version}<")
+            items = appcast.split("<item>")[1:]
+            shown = re.search(r"<sparkle:shortVersionString>(.*?)<", items[0]) if items else None
+            (ok if shown and shown.group(1) == version else fail)(f"{feed_name} names {shown and shown.group(1)}")
+            enclosures = re.findall(r"<enclosure\b[^>]*>", items[0] if items else "")
+            if not any(f"/{expected_zip}" in enclosure for enclosure in enclosures):
+                fail(f"{feed_name} does not include {expected_zip}")
+            for tag_text in enclosures:
+                attributes = dict(re.findall(r'([\w:]+)="([^"]*)"', tag_text))
+                path = assets / attributes.get("url", "").rsplit("/", 1)[-1]
+                signature = attributes.get("sparkle:edSignature")
+                if not signature or not path.exists():
+                    fail(f"{feed_name} {path.name}: no signature or not in the release")
+                else:
+                    verifier.check(f"{feed_name} {path.name}", path, signature, int(attributes.get("length", "-1")))
 
     if not args.keep:
         shutil.rmtree(work, ignore_errors=True)

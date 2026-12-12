@@ -213,6 +213,7 @@ jobs:
           path: |
             dist/release
             appcast.xml
+            appcast-core.xml
             desktop-update.json
           retention-days: 7
       - name: Publish
@@ -231,11 +232,13 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           cp appcast.xml /tmp/appcast.xml
+          cp appcast-core.xml /tmp/appcast-core.xml
           cp desktop-update.json /tmp/desktop-update.json
           git fetch origin main && git checkout main && git reset --hard origin/main
           cp /tmp/appcast.xml appcast.xml
+          cp /tmp/appcast-core.xml appcast-core.xml
           cp /tmp/desktop-update.json desktop-update.json
-          git add appcast.xml desktop-update.json
+          git add appcast.xml appcast-core.xml desktop-update.json
           git diff --cached --quiet || git commit -m "Appcast and update feed for $TAG [skip ci]"
           git push origin main
       - name: Start ZhuyinBench on the GPU host
