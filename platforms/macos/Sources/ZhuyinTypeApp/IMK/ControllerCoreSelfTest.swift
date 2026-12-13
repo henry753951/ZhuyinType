@@ -145,6 +145,32 @@ enum ControllerCoreSelfTest {
                 }
             }
         }
+        test("an unrecognized first syllable survives reactivation of the same marked text") {
+            let (core, client) = session()
+            type("c7", into: core)
+            client.documentText = "ㄏ˙"
+            client.selectedRange = NSRange(location: 2, length: 0)
+            if !core.resumeMarkedComposition() { core.endSession() }
+            type("xjisu3cl3", into: core)
+            let text = core.composer.presentation.text
+            try expect(client.inserts.isEmpty && text.hasPrefix("哈") && text.hasSuffix("你好"),
+                       "reactivation sent the first syllable separately")
+        }
+        test("a changed selection, mark, or privacy setting prevents resuming a composition") {
+            let (core, client) = session()
+            type("c7", into: core)
+            client.documentText = "ㄏ˙"
+            try expect(!core.resumeMarkedComposition(), "moved caret")
+            client.selectedRange = NSRange(location: 2, length: 0)
+            client.documentText = "ㄌ˙"
+            try expect(!core.resumeMarkedComposition(), "other text of the same length")
+            client.documentText = "ㄏ˙"
+            core.secureInput = { true }
+            try expect(!core.resumeMarkedComposition(), "private field")
+            core.secureInput = { false }
+            client.markedRange = NSRange(location: NSNotFound, length: 0)
+            try expect(!core.resumeMarkedComposition(), "missing mark")
+        }
         test("normal typing and Enter commit") {
             let (core, client) = session()
             type("su3cl3", into: core)

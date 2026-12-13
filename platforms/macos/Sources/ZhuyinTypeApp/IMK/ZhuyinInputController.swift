@@ -208,6 +208,7 @@ final class ZhuyinInputController: IMKInputController {
 
     override func activateServer(_ sender: Any!) {
         guard bind(sender) else { return }
+        if active, Self.activeController === self, core?.resumeMarkedComposition() == true { return }
         core?.endSession()
         core = nil
         Self.activeController = self
