@@ -65,6 +65,9 @@ struct IntroFeature: Identifiable {
         let punctuation = preferences.punctuationKeys == .windows
             ? "⇧ 加符號鍵打出鍵上的符號" + (keys.isOn(.controlPunctuation) ? "，⌃ 加符號鍵打中文標點" : "") + "。標點預設全形，可切換全半形。"
             : "⇧ 加符號鍵打出中文標點。標點預設全形，可切換全半形。"
+        let mixed = preferences.automaticEnglish
+            ? "在中文模式直接打英文，例如「幫我 review 一下」。組字時按 ↓ 可改選。"
+            : "開啟「自動辨識英數」後，就能在中文模式直接打英文和數字。"
         let wordKeys = [keys.text(.blockCandidate), keys.text(.addCandidatePhrase)].compactMap { $0 }
         let quick = keys.text(.quickSettings).map { "按 \($0) " } ?? "從輸入法選單"
         // What the card says about corrections follows 標示自動修正 and ⌫ 還原自動修正 (Linux/Windows `intro.rs`).
@@ -79,8 +82,10 @@ struct IntroFeature: Identifiable {
                          tint: .blue, place: .section(.choosing, "轉換")),
             IntroFeature(title: "按錯鍵也能打對", text: "按到相鄰的鍵、多按、漏按或順序打反時試著修正，照打的字優先\(corrections)。",
                          symbol: "wand.and.stars", tint: .indigo, place: SettingsPlace(.corrections, row: SettingsRow.typo)),
-            IntroFeature(title: "依前文選字", text: "參考游標前最多 \(ContextPane.readLimit) 個字，並接續同一輸入框最近 \(ContextPane.minutes) 分鐘的前文。",
+            IntroFeature(title: "依前文選字", text: "參考游標前最多 \(ContextPane.readLimit) 個字，也可接續同一輸入框最近 \(ContextPane.minutes) 分鐘的前文。",
                          symbol: "text.alignleft", tint: .teal, place: SettingsPlace(.choosing, row: SettingsRow.context)),
+            IntroFeature(title: "中英混打", text: mixed, symbol: "globe", tint: .blue,
+                         place: SettingsPlace(.mode, row: SettingsRow.automaticEnglish)),
             IntroFeature(title: "記住你的用法", text: "選過的字詞下次直接採用；資料只存在這台 Mac，也可以暫停學習。", symbol: "clock.arrow.circlepath",
                          tint: .purple, place: SettingsPlace(.words, row: SettingsRow.learning)),
             IntroFeature(title: "在候選字視窗管理字詞",

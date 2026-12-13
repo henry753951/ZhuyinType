@@ -113,7 +113,7 @@ pub fn punctuation_keys_place() -> Place {
     Place::row(Page::Punctuation, "punctuationKeys")
 }
 
-/// 中英切換 › 單按 Shift 切換中英.
+/// 中英輸入 › 單按 Shift 切換中英.
 pub fn shift_tap_place() -> Place {
     Place::row(Page::Mode, "shiftTap")
 }
@@ -147,7 +147,7 @@ pub fn intro_cards() -> [(&'static str, Place); 13] {
         ("整句輸入", Place::row(Page::Choosing, "轉換")),
         ("按錯鍵也能打對", typo_place()),
         ("依前文選字", Place::row(Page::Choosing, "context")),
-        ("中英混打", Place::row(Page::Choosing, "automaticEnglish")),
+        ("中英混打", Place::row(Page::Mode, "automaticEnglish")),
         ("記住你的用法", Place::row(Page::Words, "learningEnabled")),
         ("在候選字視窗管理字詞", Place::row(Page::Words, WORD_ACTIONS)),
         ("標點與全半形", command_place("togglePunctuationWidth")),
@@ -163,7 +163,7 @@ pub fn intro_cards() -> [(&'static str, Place); 13] {
 /// The title of 字詞's section of the candidate window's word actions.
 pub const WORD_ACTIONS: &str = "在候選字視窗中";
 
-/// 中英切換 › 快速設定's three links: the other switches the quick settings flip.
+/// 中英輸入 › 快速設定's three links: the other switches the quick settings flip.
 pub fn quick_settings_links() -> [(&'static str, Place); 3] {
     [
         ("切換標點全半形", command_place("togglePunctuationWidth")),
@@ -250,7 +250,8 @@ fn moved_row(page: Page, anchor: &str) -> Option<Page> {
             | "keys-symbolPicker",
         ) => Page::Punctuation,
         (Page::Typing, "shiftTap" | "shiftSide" | "capsLock" | "keys-quickSettings" | "startInEnglish")
-        | (Page::Candidates, "modeToast") => Page::Mode,
+        | (Page::Candidates, "modeToast")
+        | (Page::Choosing, "automaticEnglish" | "englishNames") => Page::Mode,
         (
             Page::Choosing,
             "typo"
@@ -312,7 +313,7 @@ pub fn targets() -> Vec<(String, Place)> {
         add(&format!("快捷鍵 › 已關閉 › {feature}"), feature_place(feature));
     }
     for (title, place) in quick_settings_links() {
-        add(&format!("中英切換 › 快速設定 › {title}"), place);
+        add(&format!("中英輸入 › 快速設定 › {title}"), place);
     }
     add("點注音列打出注音 › 在「候選字視窗」設定", shows_zhuyin_place());
     add("快捷鍵 › 空白", space_place());
@@ -325,7 +326,7 @@ pub fn targets() -> Vec<(String, Place)> {
     add("輸入法選單 › 回報問題…", super::about::feedback_place());
     // A row under 快捷鍵's 固定的按鍵 (`--row`): the disclosure opens by itself.
     add("快捷鍵 › 固定的按鍵 › 拼注音", Place::row(Page::Keys, "row-zhuyin"));
-    for (page, subpage, row) in LEGACY {
+    for &(page, subpage, row) in LEGACY {
         if let Some(place) = resolve(page, subpage, row) {
             add(&format!("舊的 id {page} {subpage:?} {row:?}"), place);
         }
@@ -356,7 +357,7 @@ pub const FIXED_KEYS: &str = "fixedKeys";
 
 #[cfg(test)]
 /// Old ids that must keep working, as the command line, an older version's links or scripts spell them.
-pub const LEGACY: [(&str, Option<&str>, Option<&str>); 22] = [
+pub const LEGACY: &[(&str, Option<&str>, Option<&str>)] = &[
     ("general", None, None),
     ("context", None, None),
     ("phrases", None, None),
@@ -371,6 +372,8 @@ pub const LEGACY: [(&str, Option<&str>, Option<&str>); 22] = [
     ("typing", None, Some("capsLock")),
     ("typing", None, Some("keys-quickSettings")),
     ("candidates", None, Some("modeToast")),
+    ("choosing", None, Some("automaticEnglish")),
+    ("choosing", None, Some("englishNames")),
     ("choosing", None, Some("typo")),
     ("choosing", None, Some("keys-correctionsList")),
     ("choosing", None, Some("undoCorrection")),
@@ -504,6 +507,9 @@ mod tests {
         );
         assert_eq!(resolve("typing", None, Some("shiftSide")), place(Page::Mode, None, Some("shiftSide")));
         assert_eq!(resolve("candidates", None, Some("modeToast")), place(Page::Mode, None, Some("modeToast")));
+        for key in ["automaticEnglish", "englishNames"] {
+            assert_eq!(resolve("choosing", None, Some(key)), place(Page::Mode, None, Some(key)));
+        }
         assert_eq!(resolve("choosing", None, Some("typo")), place(Page::Corrections, None, Some("typo")));
         assert_eq!(
             resolve("choosing", None, Some("keys-addSelectedText")),

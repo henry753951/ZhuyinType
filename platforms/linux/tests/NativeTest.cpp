@@ -92,6 +92,17 @@ int main(int argc, char **argv) {
             CHECK(c.preedit() == "ㄇㄣㄛ");
             CHECK(key(c,FcitxKey_Return));
             CHECK(c.commits.size() == 3 && c.commits.back() == "ㄇㄣㄛ");
+            // The keypad sends the visible text first, then leaves the original key to the app.
+            type(c,"api");
+            CHECK(key(c,FcitxKey_Down));
+            const auto visible = c.preedit();
+            CHECK(!visible.empty() && c.inputPanel().candidateList());
+            CHECK(!key(c,FcitxKey_KP_2));
+            CHECK(c.commits.size() == 4 && c.commits.back() == visible);
+            CHECK(c.preedit().empty() && !c.inputPanel().candidateList());
+            CHECK(!key(c,FcitxKey_KP_Decimal));
+            CHECK(!key(c,FcitxKey_KP_0));
+            CHECK(c.commits.size() == 4 && c.preedit().empty());
             unsetenv("ZT_FCITX_PANEL");
             std::cout << "PASS real host broker: automatic mixed typing, recovery and Enter after upgrade\n";
             return 0;

@@ -240,7 +240,7 @@ struct KeysPane: View {
         case .mode:
             return [
                 KeyItem(id: "shiftTap", title: "單按 Shift 切換中英", subtitle: "在可以打字的地方", keys: .shiftTap,
-                        link: ("在「中英切換」設定", SettingsPlace(.mode, row: SettingsRow.shiftTap))),
+                        link: ("在「中英輸入」設定", SettingsPlace(.mode, row: SettingsRow.shiftTap))),
                 KeyItem(id: "capsLock", title: "Caps Lock 打英文", subtitle: "開著時打英文，正在組的字先送出",
                         keys: .fixed(["Caps Lock"]), feature: .capsLockEnglish),
                 KeyItem(id: "quickSettings", title: "開啟快速設定", subtitle: "在游標旁切換英文、半形標點、簡體與暫停學習",

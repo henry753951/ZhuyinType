@@ -61,6 +61,9 @@ impl Composer {
 
     pub(super) fn open_english_candidates(&mut self) -> bool {
         let (before, span, text) = if let Some(letters) = self.letters.take() {
+            if letters.is_number() {
+                return self.offer_spelling(letters.before, None, &letters.text);
+            }
             let text = letters.text;
             if text.len() < 2 || !text.bytes().all(|b| b.is_ascii_alphabetic()) {
                 return false;
@@ -130,7 +133,9 @@ impl Composer {
     fn offer_spelling(&mut self, before: Snapshot, end: Option<usize>, text: &str) -> bool {
         // Keep the usual first choice and all of its normal selection and learning behavior.
         // Don't displace regular Chinese choices for an unambiguous syllable.
-        if !self.english_lookup.as_ref().is_some_and(|lookup| lookup(text)) {
+        if !text.as_bytes().first().is_some_and(u8::is_ascii_digit)
+            && !self.english_lookup.as_ref().is_some_and(|lookup| lookup(text))
+        {
             return false;
         }
         self.process(KeyInput::Down);

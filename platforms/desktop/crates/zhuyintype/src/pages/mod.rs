@@ -77,7 +77,7 @@ impl Page {
             Page::Analytics => "分析",
             Page::Typing => "打字",
             Page::Punctuation => "標點與符號",
-            Page::Mode => "中英切換",
+            Page::Mode => "中英輸入",
             Page::Choosing => "選字",
             Page::Corrections => "修正",
             Page::Words => "字詞",

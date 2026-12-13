@@ -60,7 +60,7 @@ struct SettingsPlace: Equatable {
     static func keysSection(_ section: KeySection) -> SettingsPlace { .section(.keys, section.title) }
 
     /// The same place in this version's layout (SETTINGS_IA.md §4.4): a sub-page under the page it now belongs to, and
-    /// a row of 0.7.0's 打字, 選字 or 視窗與提示 on the page it moved to.
+    /// a row from an earlier version's 打字, 選字 or 視窗與提示 on the page it moved to.
     var resolved: SettingsPlace {
         var place = self
         if let subpage, subpage.pane != pane { place.pane = subpage.pane }
@@ -83,6 +83,7 @@ enum SettingsRow {
     static let layout = "layout", typo = "typo", fuzzy = "fuzzy", controlPunctuation = "controlPunctuation"
     static let optionSymbols = "optionSymbols", showsZhuyin = "showsZhuyin", otherReadings = "otherReadings"
     static let placement = "placement", appearance = "appearance", accentColor = "accentColor", motion = "motion"
+    static let automaticEnglish = "automaticEnglish", englishNames = "englishNames"
     static let modeToast = "modeToast"
     static let showCorrections = "showCorrections", undoCorrection = "undoCorrection"
     static let outputScript = "outputScript", candidateAnchor = "candidateAnchor"

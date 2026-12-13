@@ -182,6 +182,16 @@ enum ControllerCoreSelfTest {
                 try expect(client.inserts == ["你好" + word + "你好"], "mixed word: \(word) got \(client.inserts)")
             }
         }
+        test("number row commits once in Chinese mode and leaves the following Return to the app") {
+            for (keys, expected) in [("3", "3"), ("2026", "2026"), ("su3cl3123", "你好123"), ("github123", "github123")] {
+                let (core, client) = session()
+                type(keys, into: core)
+                try expect(client.inserts.isEmpty && !core.isEnglish, "early commit or mode change")
+                _ = core.handle(.enter)
+                try expect(client.inserts == [expected] && !core.composer.isComposing, "wrong number insertion")
+                try expect(!core.handle(.enter), "second Return consumed")
+            }
+        }
         test("automatic English can be disabled and uppercase AI stays literal") {
             let (core, client) = session()
             _ = core.handle(.shiftedChar("a"))
@@ -415,6 +425,18 @@ enum ControllerCoreSelfTest {
                 try expect(client.inserts == [visible], "pass-through key \(key): visible=\(visible), inserted=\(client.inserts)")
             }
         }
+        test("numeric keypad commits the visible text without taking a candidate number") {
+            let (core, client) = session()
+            type("su3cl3", into: core)
+            try expect(core.keyDown(keyCode: 125, modifiers: []) && core.composer.presentation.candidates != nil,
+                       "candidate list did not open")
+            let visible = core.composer.presentation.text
+            try expect(!core.keyDown(keyCode: 84, modifiers: .numericPad), "keypad 2 was consumed")
+            try expect(client.inserts == [visible] && !core.composer.isComposing, "keypad changed the visible text")
+            try expect(!core.keyDown(keyCode: 65, modifiers: .numericPad), "keypad decimal was consumed")
+            try expect(!core.keyDown(keyCode: 82, modifiers: .numericPad), "keypad 0 was consumed")
+            try expect(client.inserts == [visible], "keypad committed twice")
+        }
         test("a composition continues the app's text before the insertion point") {
             let (fresh, _) = session()
             type("g4", into: fresh)
@@ -448,6 +470,18 @@ enum ControllerCoreSelfTest {
             PendingInput.replay(pending.take(isPrivate: false), in: core)
             try expect(client.inserts == ["你"] && !core.composer.isComposing, "Return failed to confirm exactly once")
             try expect(pending.take(isPrivate: false).isEmpty, "keys were replayed more than once")
+        }
+        test("loading: a keypad digit never borrows the following Return") {
+            var pending = PendingInput()
+            let digit = loadingKey(84, "2")
+            try expect(!pending.hold(digit, isPrivate: false), "idle keypad digit was delayed")
+            for key in [loadingKey(1, "s"), loadingKey(32, "u"), loadingKey(20, "3"), digit] {
+                try expect(pending.hold(key, isPrivate: false), "keypad overtook pending input")
+            }
+            try expect(!pending.hold(loadingKey(36, "\r"), isPrivate: false), "Return after keypad was swallowed")
+            let (core, client) = session()
+            PendingInput.replay(pending.take(isPrivate: false), in: core)
+            try expect(client.inserts == ["你", "2"] && !core.composer.isComposing, "keypad replay lost text")
         }
         test("loading: privacy cancels every window, and back-to-back actions preserve the spelling") {
             var pending = PendingInput()

@@ -55,7 +55,9 @@ pub(crate) fn host_wants_key(key: &Key, composing: bool, english: bool) -> bool 
     if key.key == KEY_SHIFT {
         return true; // A tap switches 中/英.
     }
-    if english || key.release {
+    // Idle keypad text belongs to the application. During composition the host first commits the
+    // visible text, and the edit session inserts the declined printable character exactly once.
+    if english || key.release || (key.modifiers & KEYPAD != 0 && (0x21..=0x7e).contains(&key.key)) {
         return false;
     }
     if key.key == 0x20 && key.modifiers & (SHIFT | CONTROL | ALT | META) == SHIFT {
@@ -205,6 +207,16 @@ mod tests {
         assert!(host_wants_key(&key(',' as i32, CONTROL), false, false));
         assert!(!host_wants_key(&key(',' as i32, CONTROL | ALT), false, false));
         assert!(!host_wants_key(&key('J' as i32, META), false, false));
+    }
+
+    #[test]
+    fn keypad_text_only_needs_an_edit_session_while_composing() {
+        for c in "0123456789.,+-*/=".chars() {
+            let digit = key(c as i32, KEYPAD);
+            assert!(!host_wants_key(&digit, false, false));
+            assert!(!host_wants_key(&digit, false, true));
+            assert!(host_wants_key(&digit, true, false));
+        }
     }
 
     #[test]

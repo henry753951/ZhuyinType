@@ -336,9 +336,9 @@ fn features(cx: &App) -> Vec<Feature> {
         (false, false) => "",
     };
     let mixed = if settings.bool("automaticEnglish") {
-        "中文模式下可以直接打英文。需要改回原文或注音時，按 ↓ 選擇。"
+        "在中文模式直接打英文，例如「幫我 review 一下」。組字時按 ↓ 可改選。"
     } else {
-        "開啟「自動辨識英文」後，打中文和英文單字時不必切換模式。"
+        "開啟「自動辨識英數」後，就能在中文模式直接打英文和數字。"
     };
     let word_actions = match (key("blockCandidate"), key("addCandidatePhrase")) {
         (Some(block), Some(add)) => format!("在候選字上按右鍵，或按 {block} 不要再推薦、{add} 加入自訂詞。"),
@@ -369,11 +369,11 @@ fn features(cx: &App) -> Vec<Feature> {
         ),
         card(
             "依前文選字",
-            "參考游標前最多 128 個字，也可以接續最近 1 分鐘送出的文字。".into(),
+            "參考游標前最多 128 個字，也可接續同一輸入框最近 1 分鐘的前文。".into(),
             IconName::TextAlignStart,
             "前文",
         ),
-        card("中英混打", mixed.into(), IconName::MessageSquareText, "選字"),
+        card("中英混打", mixed.into(), IconName::MessageSquareText, "中英輸入"),
         card(
             "記住你的用法",
             "選過的字詞下次直接採用；資料只存在這台電腦，也可以暫停學習。".into(),
@@ -383,7 +383,7 @@ fn features(cx: &App) -> Vec<Feature> {
         card("在候選字視窗管理字詞", word_actions, IconName::ListChecks, "字詞"),
         card("標點與全半形", format!("{punctuation}{width}"), IconName::Quote, "標點與符號"),
         card("符號與 Emoji", symbols, IconName::Shapes, "標點與符號"),
-        card("快速設定", quick, IconName::Zap, "中英切換"),
+        card("快速設定", quick, IconName::Zap, "中英輸入"),
         card(
             "色彩與無障礙",
             "淺色或深色、透明效果與強調色；跟隨系統的高對比與減少動態效果。".into(),
