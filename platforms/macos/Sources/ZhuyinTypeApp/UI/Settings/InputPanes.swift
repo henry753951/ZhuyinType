@@ -53,7 +53,7 @@ struct PunctuationPane: View {
                 }
             }
             SettingsSection("修飾鍵打標點") {
-                FeatureRow(preferences: preferences, title: "⌃ 加符號鍵打中文標點", subtitle: "，。、？！：；『』，兩種標點按法都能用",
+                FeatureRow(preferences: preferences, title: "⌃ 加符號鍵打中文標點", subtitle: "半形標點開啟時，⌃ 加句點仍打出「。」",
                            feature: .controlPunctuation, anchor: SettingsRow.controlPunctuation)
                 FeatureRow(preferences: preferences, title: "⌥ 加數字或符號鍵打鍵上的符號", subtitle: ". / ; < >，兩種標點按法都能用",
                            feature: .optionSymbols, anchor: SettingsRow.optionSymbols)

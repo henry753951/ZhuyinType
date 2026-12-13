@@ -213,6 +213,7 @@ sudo zypper remove zhuyintype   # openSUSE
 | ⌫ | 刪掉一個注音符號或游標前的字；清單開著時先關閉清單 |
 | Esc | 關閉清單；再按清除注音，再按清空組字 |
 | 單按 Shift | 中英切換 |
+| Ctrl + . | 在中文模式打出「。」，全形、半形標點都適用。Mac 用 Option + . 可打出「.」 |
 | ⇧ 空白 | 切換中文標點的全形／半形；中文預設全形，英數與空白維持半形 |
 | ⌥⌫（Windows 與 Linux：Ctrl+⌫） | 刪掉游標前的一個詞 |
 | ⌃⌫、⌃Return（Windows 與 Linux：Ctrl+Del、Ctrl+Enter） | 清單開著時，反白的字詞不要再推薦、加入自訂詞；5 秒內 ⌃Z 復原 |

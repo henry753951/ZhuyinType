@@ -120,7 +120,7 @@ macOS 在中文模式下由 `ControllerCore` 設定 `Composer.setAutomaticEnglis
 - `fixed`：選過或固定的字詞，轉換時不會變；
 - `cursor`：游標位置，單位是音節。
 
-游標在組字尾端、沒開清單也沒有選取時，注音鍵、聲調鍵與結束音節的空白加進按鍵串，刪除未完成音節的 Backspace 從按鍵串移除最後一鍵。其他鍵讓按鍵串固定下來，之後再打的鍵從新的按鍵串開始。標點鍵直接成為標點或符號（`ZhuyinKeyboard.literal`），⇧ 加符號鍵打出什麼依「標點按法」（`ComposerOptions.punctuationKeys`）：Windows 打出鍵上的半形符號，macOS 打出中文標點。⌃ 加符號鍵（`KeyInput.controlChar`）打出中文標點；沒有對應標點的 ⌃ 組合鍵先送出組字，再交給 App。
+游標在組字尾端、沒開清單也沒有選取時，注音鍵、聲調鍵與結束音節的空白加進按鍵串，刪除未完成音節的 Backspace 從按鍵串移除最後一鍵。其他鍵讓按鍵串固定下來，之後再打的鍵從新的按鍵串開始。標點鍵直接成為標點或符號（`ZhuyinKeyboard.literal`），⇧ 加符號鍵打出什麼依「標點按法」（`ComposerOptions.punctuationKeys`）：Windows 打出鍵上的半形符號，macOS 打出中文標點。⌃ 加符號鍵（`KeyInput.controlChar`）打出中文標點；`ControlChar('.')` 指定中文句號，略過半形轉換，並先確認尚未成音的數字。沒有對應標點的 ⌃ 組合鍵先送出組字，再交給 App。
 
 一段組字最多 60 個音節（`maxSyllables`）。會讓音節數超過上限的鍵（新音節的第一個注音鍵，或按鍵串重切後多出音節的鍵），先送出組字的前段，再照常處理這個鍵（`Composer.makeRoom`），所以每個鍵都會打出來：
 

@@ -795,6 +795,21 @@ enum ControllerCoreSelfTest {
             try expect(KeyMapping.input(keyCode: 125, modifiers: .shift) == .shiftDown, "Shift-↓ mapping")
             try expect(KeyMapping.input(keyCode: 125, modifiers: []) == .down, "↓ mapping")
         }
+        test("Control-period types a Chinese full stop at either width, Option-period stays literal") {
+            for width in [PunctuationWidth.full, .half] {
+                for (keys, prefix) in [("", ""), ("su3cl3", "你好"), ("su3github", "你github"), ("2026", "2026")] {
+                    let (core, client) = session()
+                    core.setPunctuationWidth(width)
+                    type(keys, into: core)
+                    try expect(core.keyDown(keyCode: 47, modifiers: .control), "Control-. was not consumed")
+                    try expect(core.composer.presentation.text == prefix + "。", "Control-. changed the composition")
+                    try expect(core.keyDown(keyCode: 47, modifiers: .option), "Option-. was not consumed")
+                    try expect(core.composer.punctuationWidth == width, "period changed the punctuation width")
+                    core.commit()
+                    try expect(client.inserts == [prefix + "。."], "unexpected punctuation on commit")
+                }
+            }
+        }
         test("Option types the symbol printed on a key into the composition") {
             let (core, client) = session()
             type("su3", into: core)
