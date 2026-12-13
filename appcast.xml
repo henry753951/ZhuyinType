@@ -6,22 +6,22 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>ZhuyinType</title>
         <item>
-            <title>0.8.1</title>
-            <pubDate>Sun, 13 Dec 2026 03:52:07 +0000</pubDate>
-            <link>https://github.com/henry753951/ZhuyinType/releases/tag/v0.8.1</link>
-            <sparkle:fullReleaseNotesLink>https://github.com/henry753951/ZhuyinType/blob/main/docs/releases/v0.8.1.md</sparkle:fullReleaseNotesLink>
-            <sparkle:version>38</sparkle:version>
-            <sparkle:shortVersionString>0.8.1</sparkle:shortVersionString>
+            <title>0.8.2</title>
+            <pubDate>Sun, 13 Dec 2026 22:24:05 +0000</pubDate>
+            <link>https://github.com/henry753951/ZhuyinType/releases/tag/v0.8.2</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/henry753951/ZhuyinType/blob/main/docs/releases/v0.8.2.md</sparkle:fullReleaseNotesLink>
+            <sparkle:version>39</sparkle:version>
+            <sparkle:shortVersionString>0.8.2</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/henry753951/ZhuyinType/releases/download/v0.8.1/ZhuyinType-0.8.1.zip" length="162281527" type="application/octet-stream" sparkle:edSignature="wVkEQ95UGYCPXybxSiga0j2of0asHDJzYJLjwZIEVkWOAPIIPQcudZ4yTpmTFty8Z0oLYNJJIM0s6KDGnT6pBA=="/>
+            <enclosure url="https://github.com/henry753951/ZhuyinType/releases/download/v0.8.2/ZhuyinType-0.8.2.zip" length="162284942" type="application/octet-stream" sparkle:edSignature="2BleV5vGJsoN79yZ0SO7gOcV6hpBZuOPPBt1bEB+tPIiDrE/mBQ/BGb2j6CW9BhwM4rJzbXv1TSfi5Tfh6w/AA=="/>
             <sparkle:deltas>
-                <enclosure url="https://github.com/henry753951/ZhuyinType/releases/download/v0.8.1/ZhuyinType38-37.delta" sparkle:deltaFrom="37" length="385506" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="941872" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="I5f+3YBbXSU493UMAwn0BJTWOUZJPdRpz8yh7dmJxqQJ+vRs252o9ETDIX1BAVO+rkGWYZJ+pJixo3hpI8NICw=="/>
+                <enclosure url="https://github.com/henry753951/ZhuyinType/releases/download/v0.8.2/ZhuyinType39-38.delta" sparkle:deltaFrom="38" length="415150" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="941872" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="FUiqT2pRr7UXQ76q8DwvTy8ijSdzWKpytOFrSW0EKdFdJ7KhBOq8EMMjtg9SFC09ZOfgzusB7IdY9L56gaM/AA=="/>
             </sparkle:deltas>
         </item>
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: 2a6m5Tqurx5BHjqCS1zXDj8ZskupGo1iOm27KIQpsAg3JXhzQyOjwS7914tk5+WAeNp0mzxFT8CKXBnb9z4jCg==
+edSignature: SamPQFy/E0m77/w5opnyXUlW2ACoi3ewchN14iVH3Y0+LwkmIK3iBp0RNoT+ceZ/1Fl9xRoknZiNexjLEpUKBQ==
 length: 1828
 -->
