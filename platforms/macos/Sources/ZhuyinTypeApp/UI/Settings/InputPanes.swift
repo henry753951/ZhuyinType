@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import ZhuyinEngine
 
-// The pages of the 輸入 and 選字與字詞 groups (docs/product/SETTINGS_IA.md §2): 打字, 標點與符號, 中英切換, 選字, 修正 and
+// The pages of the 輸入 and 選字與字詞 groups (docs/product/SETTINGS_IA.md §2): 打字, 標點與符號, 中英輸入, 選字, 修正 and
 // 字詞.  Each page holds one thing; a feature's switch, keys and explanation stay together.
 
 // MARK: - 打字
@@ -68,13 +68,17 @@ struct PunctuationPane: View {
     }
 }
 
-// MARK: - 中英切換
+// MARK: - 中英輸入
 
 struct ModePane: View {
     @ObservedObject var preferences: Preferences
 
     var body: some View {
         SettingsForm {
+            SettingsSection("中英混打") {
+                RegistryRow("automaticEnglish", preferences)
+                EnglishNameEditor(preferences: preferences)
+            }
             SettingsSection("切換鍵") {
                 RegistryRow("shiftSwitch", preferences)
                 if preferences.shiftSwitchEnabled {
@@ -96,7 +100,7 @@ struct ModePane: View {
                 RegistryRow("keys.quickSettings", preferences)
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("輸入法選單也有快速設定的四個項目。其中三項也在各自的頁面：")
+                    Text("也可以在輸入法選單切換這些項目。")
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 14) {
                         PlaceLink(title: "標點全半形", place: ShortcutCommand.togglePunctuationWidth.place)
@@ -123,12 +127,8 @@ struct ChoosingPane: View {
                 RegistryRow("characterForms", preferences, segmented: true)
                 RegistryRow("outputScript", preferences, segmented: true)
             }
-            SettingsSection("中英混打") {
-                RegistryRow("automaticEnglish", preferences)
-                EnglishNameEditor(preferences: preferences)
-            }
             SettingsSection("前文") {
-                DrillRow(model: model, title: "參考游標前的文字", subtitle: "依前文選字；只在記憶體中",
+                DrillRow(model: model, title: "參考游標前的文字", subtitle: "查看讀取範圍，設定是否接續已送出的文字",
                          value: preferences.usesPrecedingText ? "開啟" : "關閉", subpage: .context, anchor: SettingsRow.context)
             }
         }
@@ -242,7 +242,8 @@ private struct EnglishNameEditor: View {
     }
 
     var body: some View {
-        SettingRow(title: "英文專名", subtitle: "混打時套用指定的大小寫", value: "\(preferences.englishNames.count) 個詞") {
+        SettingRow(title: "英文專名", subtitle: preferences.automaticEnglish ? "指定大小寫，例如把 pytorch 顯示為 PyTorch" : "開啟「自動辨識英數」後套用",
+                   value: "\(preferences.englishNames.count) 個詞", anchor: SettingsRow.englishNames) {
             Button("編輯…") {
                 draft = preferences.englishNames.joined(separator: "\n")
                 showing = true

@@ -277,7 +277,7 @@ enum SettingsPane: String, CaseIterable {
         case .analytics: return "分析"
         case .typing: return "打字"
         case .punctuation: return "標點與符號"
-        case .mode: return "中英切換"
+        case .mode: return "中英輸入"
         case .choosing: return "選字"
         case .corrections: return "修正"
         case .words: return "字詞"

@@ -67,6 +67,35 @@ fn pass_through_commits() {
 }
 
 #[test]
+fn number_row_commits_once_in_chinese_mode() {
+    for (keys, expected) in [("3", "3"), ("2026", "2026"), ("su3cl3123", "你好123"), ("github123", "github123")] {
+        let mut f = Fixture::new();
+        f.type_keys(keys);
+        assert!(f.commits().is_empty());
+        assert!(f.press(code::RETURN, 0));
+        assert_eq!(f.commits(), [expected]);
+        assert!(!f.press(code::RETURN, 0));
+    }
+}
+
+#[test]
+fn keypad_text_passes_through_without_selecting_a_candidate() {
+    let mut f = Fixture::new();
+    for c in "0123456789.,+-*/=".chars() {
+        assert!(!f.press(c as i32, modifier::KEYPAD));
+        assert!(f.composition().is_empty());
+    }
+    assert!(f.commits().is_empty());
+    f.type_keys("su3cl3");
+    assert!(f.press(code::DOWN, 0));
+    assert!(f.input.presentation().has_list());
+    let visible = f.composition();
+    assert!(!f.press('2' as i32, modifier::KEYPAD));
+    assert_eq!(f.commits(), [visible]);
+    assert!(!f.input.session().composing());
+}
+
+#[test]
 fn shift_tap_rules() {
     let mut f = Fixture::new();
     let time = manual_clock(&mut f);

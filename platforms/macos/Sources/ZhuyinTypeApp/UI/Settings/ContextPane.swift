@@ -21,7 +21,7 @@ struct ContextPane: View {
                 SettingRow(title: "參考游標前的文字", subtitle: "依前文選字，並調整成口語或書面的用語") {
                     RowSwitch(title: "參考游標前的文字", isOn: binding(preferences, \.usesPrecedingText))
                 }
-                SettingRow(title: "接續已送出的文字", subtitle: "多個對話共用輸入框時，可關閉此項，只參考目前文件") {
+                SettingRow(title: "接續已送出的文字", subtitle: "輸入框清空後仍可接續，多個對話共用輸入框時可關閉") {
                     RowSwitch(title: "接續已送出的文字", isOn: binding(preferences, \.usesRecentCommits))
                 }
                 .disabled(!on)

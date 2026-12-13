@@ -25,6 +25,23 @@ enum Evidence {
     Personal,
 }
 
+// These separators double as Zhuyin finals. Accept them only after a digit.
+fn is_separator(c: char) -> bool {
+    matches!(c, '.' | '/' | '-')
+}
+
+fn continues_number(tokens: &[CompositionToken], key: char) -> bool {
+    let mut last = tokens.iter().rev().map(|token| match token {
+        CompositionToken::Literal(s) if s.len() == 1 => s.chars().next(),
+        _ => None,
+    });
+    let previous = last.next().flatten();
+    previous.is_some_and(|c| c.is_ascii_digit())
+        || (key.is_ascii_digit()
+            && previous.is_some_and(is_separator)
+            && last.next().flatten().is_some_and(|c| c.is_ascii_digit()))
+}
+
 impl Composer {
     /// Enable automatic English words in Chinese mode. Without a dictionary input is purely phonetic.
     pub fn set_english_lookup(&mut self, lookup: Option<EnglishLookup>) {
@@ -34,10 +51,45 @@ impl Composer {
     }
 
     fn english_key(&mut self, key: KeyInput) -> Option<KeyResult> {
-        let pending = self.letters.take();
+        let mut pending = self.letters.take();
         self.english_lookup.as_ref()?;
         if self.cursor != self.tokens.len() || self.selection_anchor.is_some() || self.candidate_window.is_open() {
             return None;
+        }
+        if let Some(mut digits) = pending.take_if(|span| span.is_number()) {
+            match key {
+                KeyInput::Char(c) if c.is_ascii_digit() || (self.has_buffer() && is_separator(c)) => {
+                    return self.extend_number(digits, c);
+                }
+                KeyInput::Backspace if self.has_buffer() => {
+                    digits.text.pop();
+                    self.letters = (!digits.text.is_empty()).then_some(digits);
+                    return None;
+                }
+                // A digit can still be a phonetic initial. Only switch to a literal if the
+                // next symbol cannot extend it, or Enter confirms an unfinished number.
+                _ if self.has_buffer()
+                    && (matches!(key, KeyInput::Enter | KeyInput::ShiftEnter)
+                        || matches!(key, KeyInput::ShiftedChar(c) if c.is_ascii_alphabetic())
+                        || matches!(key, KeyInput::Char(c) if keyboard::symbol(c).is_some() && !self.extends_reading(c))) =>
+                {
+                    self.show_english(digits.before, &digits.text);
+                    self.refresh();
+                }
+                _ => {}
+            }
+        }
+        if let KeyInput::Char(c) = key
+            && (c.is_ascii_digit() || is_separator(c))
+            && !self.has_buffer()
+            && pending.as_ref().is_none_or(|span| span.text.is_empty())
+        {
+            if continues_number(&self.tokens, c) {
+                return Some(self.process(KeyInput::Printed(c)));
+            }
+            if c.is_ascii_digit() {
+                return self.extend_number(Letters::new(self.snapshot()), c);
+            }
         }
         let preview = pending.as_ref().is_some_and(Letters::complete);
         let ambiguous = pending.as_ref().is_some_and(|l| l.ends.last() == Some(&Evidence::Dictionary));
@@ -59,6 +111,30 @@ impl Composer {
         }
         let letters = pending.unwrap_or_else(|| Letters::new(self.snapshot()));
         self.extend_spelling(letters, letter)
+    }
+
+    fn extends_reading(&self, key: char) -> bool {
+        if let Some(tone) = keyboard::tone(key) {
+            return self.has_buffer() && self.engine.is_valid_syllable(&(self.buffer_text() + tone));
+        }
+        keyboard::symbol(key)
+            .and_then(keyboard::slot)
+            .is_some_and(|slot| self.buffer[slot..].iter().all(Option::is_none))
+    }
+
+    // Keep only the still-ambiguous prefix. Once a digit contradicts the slot order or
+    // supplies a tone without a reading, the entire run is literal and grows one key at a time.
+    fn extend_number(&mut self, mut digits: Letters, c: char) -> Option<KeyResult> {
+        digits.text.push(c);
+        if self.extends_reading(c) {
+            if digits.text.len() < 40 {
+                self.letters = Some(digits);
+            }
+            return None;
+        }
+        self.show_english(digits.before, &digits.text);
+        self.refresh();
+        Some(KeyResult::CONSUMED)
     }
 
     fn ambiguous_space(&mut self, letters: Letters) -> Option<KeyResult> {
@@ -225,8 +301,14 @@ impl Composer {
                 // A known prefix can grow into an unlisted name. Give it a boundary only
                 // if an explicit tone completes a multi-key reading with an initial.
                 let weak = evidence < Evidence::Dictionary;
+                // A single shifted letter after digits already has both case and
+                // numeric evidence (e.g. the G in 5G). Do not absorb the next syllable.
+                let numbered_initial = i == 1
+                    && evidence == Evidence::Capitalized
+                    && matches!(letters.before.tokens.last(), Some(CompositionToken::Literal(s))
+                        if s.len() == 1 && s.as_bytes()[0].is_ascii_digit());
                 if weak
-                    && (i < 2
+                    && ((i < 2 && !numbered_initial)
                         || key == ' '
                         || suffix.len() < 2
                         || !suffix.as_bytes()[0].is_ascii_lowercase()
@@ -327,6 +409,10 @@ impl Letters {
         self.before.run.clear();
         self.before.run_tokens = 0;
         true
+    }
+
+    pub(super) fn is_number(&self) -> bool {
+        self.text.as_bytes().first().is_some_and(u8::is_ascii_digit)
     }
 
     fn complete(&self) -> bool {

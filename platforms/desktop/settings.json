@@ -112,22 +112,22 @@
   {
     "key": "shiftSwitch",
     "title": "單按 Shift 切換中英",
-    "page": "typing",
-    "group": "中英切換",
+    "page": "mode",
+    "group": "切換鍵",
     "kind": "toggle",
     "default": true,
-    "detail": "在可以打字的地方單按一下",
+    "detail": "按住 Shift 搭配其他鍵時維持原本的模式",
     "details": {
-      "true": "在可以打字的地方單按一下",
-      "false": "關閉時，Shift 只當作 Shift"
+      "true": "按住 Shift 搭配其他鍵時維持原本的模式",
+      "false": "單按 Shift 時維持原本的模式"
     },
     "anchor": "shiftTap"
   },
   {
     "key": "shiftToggle",
     "title": "使用的 Shift",
-    "page": "typing",
-    "group": "中英切換",
+    "page": "mode",
+    "group": "切換鍵",
     "kind": "choice",
     "default": "both",
     "options": [
@@ -144,13 +144,13 @@
         "label": "右 Shift"
       }
     ],
-    "anchor": "shiftTap"
+    "anchor": "shiftSide"
   },
   {
     "key": "feature.capsLockEnglish",
     "title": "Caps Lock 打英文",
-    "page": "typing",
-    "group": "中英切換",
+    "page": "mode",
+    "group": "切換鍵",
     "kind": "toggle",
     "default": true,
     "detail": "開著時打英文，正在組的字先送出",
@@ -159,8 +159,8 @@
   {
     "key": "startInEnglish",
     "title": "開始輸入時使用英文",
-    "page": "typing",
-    "group": "中英切換",
+    "page": "mode",
+    "group": "預設與提示",
     "kind": "toggle",
     "default": false
   },
@@ -406,30 +406,30 @@
   },
   {
     "key": "usesRecentCommits",
-    "title": "接續最近送出的文字",
+    "title": "接續已送出的文字",
     "page": "context",
     "group": "",
     "kind": "toggle",
     "default": true,
-    "detail": "輸入框清空後，最多再參考 1 分鐘。關閉後只使用游標前可讀取的文字。"
+    "detail": "輸入框清空後仍可接續，多個對話共用輸入框時可關閉"
   },
   {
     "key": "automaticEnglish",
-    "title": "自動辨識英文",
-    "page": "choosing",
+    "title": "自動辨識英數",
+    "page": "mode",
     "group": "中英混打",
     "kind": "toggle",
     "default": true,
-    "detail": "在中文模式直接打英文單字，接著打注音。需要改回原文或注音時，按 ↓ 選擇。"
+    "detail": "中文模式下直接打英文或連續數字，按 ↓ 可改選"
   },
   {
     "key": "englishNames",
     "title": "英文專名",
-    "page": "choosing",
+    "page": "mode",
     "group": "中英混打",
     "kind": "text",
     "default": "",
-    "detail": "混打時套用指定的大小寫"
+    "detail": "指定大小寫，例如把 pytorch 顯示為 PyTorch"
   },
   {
     "key": "feature.typeZhuyin",
@@ -766,8 +766,8 @@
   {
     "key": "showModeToast",
     "title": "中英提示",
-    "page": "appearance",
-    "group": "提示",
+    "page": "mode",
+    "group": "預設與提示",
     "kind": "toggle",
     "default": true,
     "detail": "切換時在游標旁顯示「中」或「英」",

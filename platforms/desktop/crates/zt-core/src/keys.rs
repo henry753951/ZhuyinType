@@ -172,7 +172,9 @@ pub fn canonical(code: i32, modifiers: u32) -> (i32, u32) {
 /// handles (function keys, Meta/Super chords, unknown combinations).
 #[must_use]
 pub fn input(code: i32, modifiers: u32) -> Option<KeyInput> {
-    if modifiers & modifier::META != 0 {
+    // Like macOS, let the application type the numeric keypad's digits, decimal separator and operators.
+    // Dropping KEYPAD first would turn them into readings, tone marks or candidate selection keys.
+    if modifiers & modifier::META != 0 || (modifiers & modifier::KEYPAD != 0 && (0x21..=0x7e).contains(&code)) {
         return None;
     }
     let mods = modifiers & !modifier::KEYPAD;

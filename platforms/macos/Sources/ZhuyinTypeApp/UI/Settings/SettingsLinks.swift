@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Every place a link in the settings window leads to, in one list (docs/product/SETTINGS_IA.md §4.2, §4.3), the rows
-/// that moved in 0.7.1 (§4.4), and the self-test that draws every page and checks each place is a row it drew.
+/// moved since 0.7.0 (§4.4), and the self-test that draws every page and checks each place is a row it drew.
 enum SettingsLinks {
     /// 介紹's 「目前的設定」.
     enum Summary {
@@ -12,18 +12,18 @@ enum SettingsLinks {
         static let mode = SettingsPlace(.mode, row: SettingsRow.shiftTap)
     }
 
-    /// The pages of 0.7.0 that rows moved out of.
+    /// The pages of earlier releases that rows moved out of.
     static let formerPanes: Set<SettingsPane> = [.typing, .choosing, .candidates]
 
-    /// Rows of 0.7.0's 打字, 選字 and 視窗與提示 that are on another page now, and that page.
+    /// Rows from earlier versions of 打字, 選字 and 視窗與提示 that are on another page now, and that page.
     static let movedRows: [String: SettingsPane] = {
         var rows: [String: SettingsPane] = [:]
         let moved: [(SettingsPane, [String])] = [
             (.punctuation, [SettingsRow.punctuationKeys, SettingsRow.symbolPicker, SettingsRow.controlPunctuation,
                             SettingsRow.optionSymbols, ShortcutCommand.togglePunctuationWidth.keysRow,
                             ShortcutCommand.symbolPicker.keysRow]),
-            (.mode, [SettingsRow.shiftTap, SettingsRow.shiftSide, SettingsRow.capsLock, SettingsRow.startInEnglish,
-                     SettingsRow.modeToast, ShortcutCommand.quickSettings.keysRow]),
+            (.mode, [SettingsRow.automaticEnglish, SettingsRow.englishNames, SettingsRow.shiftTap, SettingsRow.shiftSide,
+                     SettingsRow.capsLock, SettingsRow.startInEnglish, SettingsRow.modeToast, ShortcutCommand.quickSettings.keysRow]),
             (.corrections, [SettingsRow.typo, SettingsRow.otherReadings, SettingsRow.corrections, SettingsRow.showCorrections,
                             SettingsRow.undoCorrection, SettingsRow.fuzzy, SettingsRow.typeZhuyin, SettingsRow.deleteAfterCommit,
                             ShortcutCommand.correctionsList.keysRow, ShortcutCommand.typeZhuyin.keysRow]),
@@ -69,8 +69,9 @@ enum SettingsLinks {
         // Registry rows: the anchor each registered setting is drawn with.
         links += SettingsRegistry.all.filter { $0.place.row != nil && ($0.id != "keys.symbolPicker" || SymbolSources.isAvailable)
             && ($0.id != "feature.symbolPicker" || SymbolSources.isAvailable) }.map { ("設定 \($0.id)", $0.place) }
-        // Places of 0.7.0 resolved to their rows now.
+        // Places of earlier releases resolved to their rows now.
         links += [SettingsPlace(.typing, row: SettingsRow.shiftTap), SettingsPlace(.choosing, row: SettingsRow.typo),
+                  SettingsPlace(.choosing, row: SettingsRow.automaticEnglish), SettingsPlace(.choosing, row: SettingsRow.englishNames),
                   SettingsPlace(.candidates, row: SettingsRow.modeToast), SettingsPlace(.candidates, row: SettingsRow.appearance),
                   SettingsPlace(.typing, row: SettingsRow.punctuationKeys), SettingsPlace(.choosing, row: SettingsRow.selectPhrase),
                   SettingsPlace(.choosing, row: ShortcutCommand.correctionsList.keysRow)].map { ("0.7.0 \($0.pane.rawValue)#\($0.row ?? "")", $0.resolved) }
@@ -132,6 +133,9 @@ enum SettingsLinksSelfTest {
         test("settings links: old places resolve to the page the row moved to") {
             try expect(SettingsPlace(.typing, row: SettingsRow.shiftTap).resolved == SettingsPlace(.mode, row: SettingsRow.shiftTap),
                        "打字#shiftTap")
+            for row in [SettingsRow.automaticEnglish, SettingsRow.englishNames] {
+                try expect(SettingsPlace(.choosing, row: row).resolved == SettingsPlace(.mode, row: row), "選字#\(row)")
+            }
             try expect(SettingsPlace(.choosing, row: SettingsRow.typo).resolved.pane == .corrections, "選字#typo")
             try expect(SettingsPlace(.candidates, row: SettingsRow.accentColor).resolved.pane == .colors, "視窗與提示#accentColor")
             try expect(SettingsPlace(.choosing, subpage: .fuzzy).resolved == SettingsPlace(.corrections, subpage: .fuzzy),

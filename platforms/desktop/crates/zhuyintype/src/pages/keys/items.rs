@@ -1,5 +1,5 @@
 //! The rows of the 快捷鍵 page (macOS `KeysPane.items`): every key grouped by the page where it is set (SETTINGS_IA.md
-//! §2: 打字, 標點與符號, 中英切換, 候選字視窗, 修正, 字詞), in the words of what it does.  Rebindable commands are
+//! §2: 打字, 標點與符號, 中英輸入, 候選字視窗, 修正, 字詞), in the words of what it does.  Rebindable commands are
 //! edited in place; fixed keys are read-only, with where their behaviour is set.
 
 use zt_core::settings::Settings;

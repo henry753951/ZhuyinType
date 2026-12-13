@@ -144,11 +144,15 @@ struct PendingInput {
         guard !isPrivate, queues.values.reduce(0, { $0 + $1.count }) < 64,
               event.modifierFlags.isDisjoint(with: [.command, .control, .option, .capsLock]) else { return false }
         let text: String
-        if KeyMapping.input(keyCode: event.keyCode, modifiers: event.modifierFlags) == .enter {
-            guard let last = queues[window]?.last, !last.text.isEmpty else { return false }
+        let input = KeyMapping.input(keyCode: event.keyCode, modifiers: event.modifierFlags)
+        if input == .enter {
+            guard let last = queues[window]?.last, !last.text.isEmpty,
+                  KeyMapping.input(keyCode: last.keyCode, modifiers: last.modifiers) != nil else { return false }
             text = ""
         } else {
-            guard let characters = event.characters, !characters.isEmpty,
+            // A keypad digit belongs to the app. Only queue it to preserve the order of earlier keys,
+            // and never treat a following Return as confirmation of a digit that ended composition.
+            guard input != nil || hasKeys, let characters = event.characters, !characters.isEmpty,
                   characters.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7f && $0.value < 0xf700 })
             else { return false }
             text = characters

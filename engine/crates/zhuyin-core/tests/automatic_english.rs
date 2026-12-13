@@ -322,3 +322,93 @@ fn an_unlisted_extension_or_variable_can_end_before_a_toned_syllable() {
         assert_eq!(c.commit_all(), expected);
     }
 }
+
+fn numeric_composer() -> Composer {
+    let lexicon = format!(
+        "{LEXICON}\nㄅㄚ\t八\t-2\nㄅㄚˋ\t爸\t-1\nㄅㄨˋ\t不\t-1\nㄉㄢ\t單\t-1\nㄞˋ\t愛\t-1\nㄅㄢ\t班\t-1\nㄉㄡˋ\t豆\t-1\nㄅㄥ\t崩\t-2"
+    );
+    let mut c = Composer::new(
+        Arc::new(Engine::from_text(&lexicon, None, None, EngineConfig::default())),
+        ComposerOptions::default(),
+    );
+    c.set_english_lookup(Some(Box::new(word)));
+    c
+}
+
+#[test]
+fn number_row_can_start_a_number_and_resume_chinese() {
+    for keys in
+        ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "20", "123", "2026", "0941234567", "1234567890"]
+    {
+        let mut c = numeric_composer();
+        type_keys(&mut c, keys);
+        assert_eq!(c.handle(KeyInput::Enter).commit.as_deref(), Some(keys), "{keys}");
+    }
+    for (keys, expected) in [
+        ("su3123", "你123"),
+        ("su32026su3", "你2026你"),
+        ("3su3", "3你"),
+        ("2su3", "2你"),
+        ("123github", "123github"),
+        ("2FA", "2FA"),
+        ("5G", "5G"),
+        ("3D", "3D"),
+        ("5Gsu3", "5G你"),
+        ("github123", "github123"),
+        ("API2026", "API2026"),
+        ("1j4", "不"),
+        ("18 ", "八"),
+        ("184", "爸"),
+        ("94", "愛"),
+        ("1841j4", "爸不"),
+        ("2.4", "豆"),
+        ("1/ ", "崩"),
+        ("1.5", "1.5"),
+        ("3.14", "3.14"),
+        ("2026/12/13", "2026/12/13"),
+        ("2026-12-13", "2026-12-13"),
+    ] {
+        let mut c = numeric_composer();
+        type_keys(&mut c, keys);
+        assert_eq!(c.commit_all(), expected, "{keys}");
+    }
+}
+
+#[test]
+fn an_ambiguous_number_is_available_beside_the_chinese_candidates() {
+    for (keys, expected) in [("10", "10"), ("20", "20"), ("94", "94"), ("184", "184")] {
+        let mut c = numeric_composer();
+        type_keys(&mut c, "su3");
+        type_keys(&mut c, keys);
+        c.handle(KeyInput::Down);
+        let choices = c.presentation().candidates.as_ref().unwrap().items();
+        let index = choices.iter().position(|item| item.text == expected).unwrap();
+        c.handle(KeyInput::Char(char::from_digit((index + 1) as u32, 10).unwrap()));
+        assert_eq!(c.commit_all(), format!("你{expected}"), "{keys}");
+    }
+    let mut c = numeric_composer();
+    type_keys(&mut c, "su3");
+    c.handle(KeyInput::Down);
+    type_keys(&mut c, "2");
+    assert_eq!(c.commit_all(), "妳");
+}
+
+#[test]
+fn numeric_edits_do_not_replay_the_previous_composition() {
+    let mut c = numeric_composer();
+    type_keys(&mut c, "su3123");
+    for expected in ["你12", "你1", "你"] {
+        c.handle(KeyInput::Backspace);
+        assert_eq!(c.presentation().text, expected);
+    }
+    type_keys(&mut c, "2026");
+    c.handle(KeyInput::Backspace);
+    type_keys(&mut c, "7");
+    assert_eq!(c.commit_all(), "你2027");
+    type_keys(&mut c, "20");
+    c.handle(KeyInput::Backspace);
+    assert_eq!(c.handle(KeyInput::Enter).commit.as_deref(), Some("2"));
+    c.set_english_lookup(None);
+    type_keys(&mut c, "1");
+    assert_eq!(c.handle(KeyInput::Enter).commit.as_deref(), Some("ㄅ"));
+}
