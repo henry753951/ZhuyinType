@@ -4,18 +4,18 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>ZhuyinType</title>
         <item>
-            <title>0.8.0</title>
-            <pubDate>Sat, 12 Dec 2026 23:59:15 +0000</pubDate>
-            <link>https://github.com/henry753951/ZhuyinType/releases/tag/v0.8.0</link>
-            <sparkle:fullReleaseNotesLink>https://github.com/henry753951/ZhuyinType/blob/main/docs/releases/v0.8.0.md</sparkle:fullReleaseNotesLink>
-            <sparkle:version>37</sparkle:version>
-            <sparkle:shortVersionString>0.8.0</sparkle:shortVersionString>
+            <title>0.8.1</title>
+            <pubDate>Sun, 13 Dec 2026 03:52:39 +0000</pubDate>
+            <link>https://github.com/henry753951/ZhuyinType/releases/tag/v0.8.1</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/henry753951/ZhuyinType/blob/main/docs/releases/v0.8.1.md</sparkle:fullReleaseNotesLink>
+            <sparkle:version>38</sparkle:version>
+            <sparkle:shortVersionString>0.8.1</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/henry753951/ZhuyinType/releases/download/v0.8.0/ZhuyinType-Core-0.8.0.zip" length="11553964" type="application/octet-stream" sparkle:edSignature="883Ilxon1fDEj790zQEpjs6e0xC4lNNwTyQ3kNl7Apk/UphWUqLy+egWxl1lezSFRUptM5cUbYnC826lPMj7DQ=="></enclosure>
+            <enclosure url="https://github.com/henry753951/ZhuyinType/releases/download/v0.8.1/ZhuyinType-Core-0.8.1.zip" length="11557092" type="application/octet-stream" sparkle:edSignature="+lVkb9px/3yl6+s5IpXskq5lCtvdJzVyy9WTXZlKGaBl0fiFYA24KNTAqsPTq83LPHs7CjLDnoIrXJLVKnsbCA=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: MwHlVml18tjjXgaO1Xf0C8xDxwIEztHTlC0fwixNd4BWmGbnm446akvU/fsXlH7tC6lLY44JS+BVLuVgO34DBA==
+edSignature: qQ5RTKtFiQLvF9HwJ+TZ01Mc19BVPR8XBl9eR8IeeUkjv8SnxGd2En0nRvsrJNRmUeS1r2F6nIlIcWtp68KIDg==
 length: 1372
 -->
