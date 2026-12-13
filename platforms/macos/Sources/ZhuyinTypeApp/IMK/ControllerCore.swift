@@ -575,6 +575,24 @@ final class ControllerCore {
         return false
     }
 
+    /// A second activation of the same active client need not end its marked composition.
+    func resumeMarkedComposition() -> Bool {
+        guard !rendering, !learnsNothing, !secureComposition, usesPrecedingText,
+              let mark = lastMark, composer.isComposing, !mark.text.isEmpty,
+              mark.focus == nil, mark.cursor == mark.text.utf16.count else { return false }
+        let marked = client.markedRange
+        let selection = client.selectedRange
+        // Only compare the exact inline text we already own. An unavailable range or a changed
+        // caret is not evidence of continuity, even if the IMK proxy itself was reused.
+        guard marked.location != NSNotFound, marked.length == mark.cursor,
+              selection.location != NSNotFound, selection.length == 0, selection.location >= marked.length,
+              selection.location - marked.length == marked.location,
+              client.textBeforeInsertion(maxLength: marked.length) == shown(mark.text) else { return false }
+        heldShifts.removeAll()
+        shiftTap = nil
+        return true
+    }
+
     func endSession() {
         closeSymbolPicker()
         commit()

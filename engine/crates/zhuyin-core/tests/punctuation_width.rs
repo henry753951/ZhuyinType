@@ -40,7 +40,7 @@ fn both_keyboard_styles_have_independent_widths() {
     for keys in PunctuationKeys::ALL {
         for (key, full, half) in [
             (KeyInput::ShiftedChar('3'), "＃", "#"),
-            (KeyInput::ControlChar('.'), "。", "."),
+            (KeyInput::ControlChar('.'), "。", "。"),
             (KeyInput::ControlChar('<'), "《", "<"),
             (KeyInput::Char('['), "「", "["),
             (KeyInput::Char('\''), "、", ","),
@@ -121,4 +121,24 @@ fn toggling_preserves_pending_input_selection_candidates_and_options() {
     assert_eq!(c.presentation(), &before);
     c.handle(KeyInput::Char('3'));
     assert_eq!(c.presentation().text, "你");
+}
+
+#[test]
+fn explicit_chinese_period_ends_numeric_input_without_changing_width() {
+    for keys in PunctuationKeys::ALL {
+        for width in [PunctuationWidth::Full, PunctuationWidth::Half] {
+            for digits in ["1", "20", "2026", "3.14"] {
+                let mut c = composer(keys);
+                c.set_english_lookup(Some(Box::new(|_| false)));
+                c.set_punctuation_width(width);
+                for ch in digits.chars() {
+                    c.handle(KeyInput::Char(ch));
+                }
+                c.handle(KeyInput::ControlChar('.'));
+                assert_eq!(c.presentation().text, format!("{digits}。"));
+                assert_eq!(c.punctuation_width(), width);
+                assert_eq!(c.commit_all(), format!("{digits}。"));
+            }
+        }
+    }
 }

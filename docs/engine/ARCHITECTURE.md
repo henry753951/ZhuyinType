@@ -61,6 +61,8 @@
 
 macOS 的「切換標點全半形」快捷鍵預設為 ⇧ 空白，插入組字空白改用 ⌥ 空白；既有自訂綁定優先。`ControllerCore` 在一般按鍵分派之前切換 `Composer.punctuationWidth`，保留所有組字與清單狀態。Rust 先依 Windows／macOS 按法取得標點，再依全形／半形狀態轉換；`printed` 的明確鍵面符號保留原樣。前端的執行期狀態由 `EngineHost` 保留，中文啟動預設為全形，英文模式直接交給 App。引擎與 CLI 預設 `legacy`，保留舊版混合標點映射；`--punctuation-width full|half|legacy` 與 `<punct-width>` 供明確設定與重播使用。舊 `<sspace>` 仍表示插入空白。
 
+macOS 的 `activateServer` 可能在輸入法仍作用時再次進入。只有同一個作用中的控制器與用戶端、游標停在組字末端且標記範圍內的文字與上次顯示相同，才保留原組字。安全輸入、暫停學習或關閉前文讀取時略過比對。明確的 `commitComposition` 與失去焦點仍會結束組字。
+
 `ControllerCore.handle` 在組字開始時（沒在組字，又按了會打字的鍵）先準備前文（§4），再以 `NSEvent.timestamp` 呼叫 `Composer.handle(_:at:)`。
 
 Caps Lock 的「英／中」提示只反映暫時的大寫鎖定狀態，跨輸入框保存的模式讀 `ControllerCore.isEnglish`。修飾鍵事件及模式回呼先確認目前選取的輸入方式仍是 ZhuyinType；離開後的延遲事件不重新接管候選視窗、不覆寫模式。Caps Lock 也取消尚未完成的 Shift 單按判斷，避免同一組操作再次切換。
@@ -120,7 +122,7 @@ macOS 在中文模式下由 `ControllerCore` 設定 `Composer.setAutomaticEnglis
 - `fixed`：選過或固定的字詞，轉換時不會變；
 - `cursor`：游標位置，單位是音節。
 
-游標在組字尾端、沒開清單也沒有選取時，注音鍵、聲調鍵與結束音節的空白加進按鍵串，刪除未完成音節的 Backspace 從按鍵串移除最後一鍵。其他鍵讓按鍵串固定下來，之後再打的鍵從新的按鍵串開始。標點鍵直接成為標點或符號（`ZhuyinKeyboard.literal`），⇧ 加符號鍵打出什麼依「標點按法」（`ComposerOptions.punctuationKeys`）：Windows 打出鍵上的半形符號，macOS 打出中文標點。⌃ 加符號鍵（`KeyInput.controlChar`）打出中文標點；沒有對應標點的 ⌃ 組合鍵先送出組字，再交給 App。
+游標在組字尾端、沒開清單也沒有選取時，注音鍵、聲調鍵與結束音節的空白加進按鍵串，刪除未完成音節的 Backspace 從按鍵串移除最後一鍵。其他鍵讓按鍵串固定下來，之後再打的鍵從新的按鍵串開始。標點鍵直接成為標點或符號（`ZhuyinKeyboard.literal`），⇧ 加符號鍵打出什麼依「標點按法」（`ComposerOptions.punctuationKeys`）：Windows 打出鍵上的半形符號，macOS 打出中文標點。⌃ 加符號鍵（`KeyInput.controlChar`）打出中文標點；`ControlChar('.')` 指定中文句號，略過半形轉換，並先確認尚未成音的數字。沒有對應標點的 ⌃ 組合鍵先送出組字，再交給 App。
 
 一段組字最多 60 個音節（`maxSyllables`）。會讓音節數超過上限的鍵（新音節的第一個注音鍵，或按鍵串重切後多出音節的鍵），先送出組字的前段，再照常處理這個鍵（`Composer.makeRoom`），所以每個鍵都會打出來：
 

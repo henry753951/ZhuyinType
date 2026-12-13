@@ -12,7 +12,7 @@ public static class NativeWindow {
 }
 '@
 $captures = New-Item -ItemType Directory -Force -Path captures
-foreach ($page in 'mode','choosing','words','corrections') {
+foreach ($page in 'punctuation','mode','choosing','words','corrections') {
     $app = Start-Process -FilePath "$PWD/stage/zhuyintype.exe" -WorkingDirectory "$PWD/stage" -ArgumentList @(
         '--no-broker', '--page', $page, '--theme', 'light', '--settings-file', "temporary-$page.json"
     ) -PassThru

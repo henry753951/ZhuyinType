@@ -83,7 +83,7 @@
     "group": "可以關閉的按鍵",
     "kind": "toggle",
     "default": true,
-    "detail": "，。、？！：；『』，兩種標點按法都能用",
+    "detail": "半形標點開啟時，Ctrl 加句點仍打出「。」",
     "anchor": "controlPunctuation"
   },
   {

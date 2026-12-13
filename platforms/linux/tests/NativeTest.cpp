@@ -103,6 +103,13 @@ int main(int argc, char **argv) {
             CHECK(!key(c,FcitxKey_KP_Decimal));
             CHECK(!key(c,FcitxKey_KP_0));
             CHECK(c.commits.size() == 4 && c.preedit().empty());
+            // Control-period must keep the number and end the sentence even at half width.
+            CHECK(key(c,FcitxKey_space,false,fcitx::KeyState::Shift));
+            type(c,"20");
+            CHECK(key(c,FcitxKey_period,false,fcitx::KeyState::Ctrl));
+            CHECK(c.preedit() == "20。");
+            CHECK(key(c,FcitxKey_Return));
+            CHECK(c.commits.size() == 5 && c.commits.back() == "20。");
             unsetenv("ZT_FCITX_PANEL");
             std::cout << "PASS real host broker: automatic mixed typing, recovery and Enter after upgrade\n";
             return 0;

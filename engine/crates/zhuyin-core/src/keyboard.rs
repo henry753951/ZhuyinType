@@ -213,12 +213,12 @@ pub fn literal(key: KeyInput, keys: PunctuationKeys) -> Option<String> {
     }
 }
 
-/// A literal with the requested punctuation width; printed symbols and letters retain their original form.
+/// Ctrl+period requests the Chinese full stop explicitly, even in half-width mode.
 #[must_use]
 pub fn literal_with_width(key: KeyInput, keys: PunctuationKeys, width: PunctuationWidth) -> Option<String> {
     let text = literal(key, keys)?;
     if width == PunctuationWidth::Legacy
-        || matches!(key, KeyInput::Printed(_) | KeyInput::ShiftedChar('a'..='z' | 'A'..='Z'))
+        || matches!(key, KeyInput::ControlChar('.') | KeyInput::Printed(_) | KeyInput::ShiftedChar('a'..='z' | 'A'..='Z'))
     {
         return Some(text);
     }

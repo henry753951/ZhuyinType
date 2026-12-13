@@ -67,9 +67,9 @@ impl Composer {
                     return None;
                 }
                 // A digit can still be a phonetic initial. Only switch to a literal if the
-                // next symbol cannot extend it, or Enter confirms an unfinished number.
+                // next symbol cannot extend it, or Enter or an explicit full stop confirms the number.
                 _ if self.has_buffer()
-                    && (matches!(key, KeyInput::Enter | KeyInput::ShiftEnter)
+                    && (matches!(key, KeyInput::Enter | KeyInput::ShiftEnter | KeyInput::ControlChar('.'))
                         || matches!(key, KeyInput::ShiftedChar(c) if c.is_ascii_alphabetic())
                         || matches!(key, KeyInput::Char(c) if keyboard::symbol(c).is_some() && !self.extends_reading(c))) =>
                 {

@@ -450,6 +450,39 @@ fn preceding_text_and_same_app_carry_over() {
 }
 
 #[test]
+fn control_period_ends_mixed_text_with_a_chinese_full_stop_without_changing_width() {
+    for full in [true, false] {
+        let mut f = Fixture::new();
+        f.input.set_full_width(full);
+        for (keys, expected) in [("", "。"), ("su3cl3", "你好。"), ("github123", "github123。"), ("3.14", "3.14。")]
+        {
+            f.type_keys(keys);
+            assert!(f.press('.' as i32, modifier::CONTROL));
+            assert_eq!(f.composition(), expected);
+            assert!(f.press(code::RETURN, 0));
+            assert_eq!(f.commits(), [expected]);
+        }
+        assert_eq!(f.input.full_width(), full);
+        assert!(f.press(',' as i32, modifier::CONTROL));
+        assert_eq!(f.composition(), if full { "，" } else { "," });
+    }
+}
+
+#[test]
+fn control_period_respects_english_mode_and_disabled_control_punctuation() {
+    let mut f = Fixture::new();
+    tap_shift(&mut f);
+    assert!(f.input.english());
+    assert!(!f.press('.' as i32, modifier::CONTROL));
+    tap_shift(&mut f);
+    assert!(!f.input.english());
+    f.settings.set("feature.controlPunctuation", Value::Bool(false)).unwrap();
+    assert!(!f.press('.' as i32, modifier::CONTROL));
+    assert!(f.composition().is_empty());
+    assert!(f.commits().is_empty());
+}
+
+#[test]
 fn punctuation_width_and_insert_space_commands() {
     let mut f = Fixture::new();
     f.type_keys("su3");
