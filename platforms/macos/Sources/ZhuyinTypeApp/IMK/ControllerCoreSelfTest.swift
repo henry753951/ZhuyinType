@@ -117,6 +117,34 @@ enum ControllerCoreSelfTest {
                        "turned off, the other readings still converted")
         }
 
+        test("an unrecognized first syllable is reconsidered when the next readings arrive") {
+            guard let root = Bundle.main.resourceURL else { throw Failure(description: "missing resources") }
+            let originalChat = Engine.chatModelDirectory
+            defer { Engine.chatModelDirectory = originalChat }
+            Engine.chatModelDirectory = root.appendingPathComponent("lm_chat")
+            let appEngine = try Engine(lexiconURL: root.appendingPathComponent("lexicon.tsv"), userDataDirectory: nil)
+            let reranker = try NeuralReranker.configured(directory: root.appendingPathComponent("reranker"))
+            let scorer = try SyllableScorer(directory: root.appendingPathComponent("v3"))
+            for delay in [0.02, 0.10] {
+                for tone: [UInt16] in [[], [49], [22], [26]] {
+                    let client = FakeTextClient()
+                    var options = ComposerOptions()
+                    options.learningEnabled = false
+                    let core = ControllerCore(engine: appEngine, client: client, options: options,
+                                              isEnglish: false, reranker: reranker, characterModel: scorer)
+                    core.secureInput = { false }
+                    // ㄏ˙, then ㄌㄨㄛ (implicit first, first, second or neutral tone) ㄋㄧˇ ㄏㄠˇ.
+                    let codes: [UInt16] = [8, 26, 7, 38, 34] + tone + [1, 32, 20, 8, 37, 20]
+                    for (i, code) in codes.enumerated() {
+                        _ = core.keyDown(keyCode: code, modifiers: [], time: 1 + Double(i) * delay)
+                        if i == 1 { try expect(core.composer.presentation.text == "ㄏ˙", "premature correction") }
+                    }
+                    let text = core.composer.presentation.text
+                    try expect(client.inserts.isEmpty && text == "哈囉你好",
+                               "unexpected result for tone key \(tone), delay \(delay)")
+                }
+            }
+        }
         test("normal typing and Enter commit") {
             let (core, client) = session()
             type("su3cl3", into: core)
