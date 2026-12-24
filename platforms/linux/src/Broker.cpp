@@ -16,6 +16,11 @@ namespace zhuyintype {
 namespace {
 constexpr size_t maxFrame = 256 * 1024;
 using Clock = std::chrono::steady_clock;
+// A host that ended closes the socket, which is noticed at once.  This is only for one that is still working: a tone
+// converts the sentence, and on a slow or busy computer that takes well over 100 ms.  Giving up loses the composition.
+constexpr auto replyWait = std::chrono::milliseconds(1000);
+// After no reply in that time the host hangs: keys go to the application instead of each waiting as long again.
+constexpr auto hungPause = std::chrono::milliseconds(1000);
 // The entire exchange, not each read/write, shares one deadline.
 bool ready(int fd, short events, Clock::time_point deadline) {
     for (;;) {
@@ -64,8 +69,10 @@ void Broker::launchHost() {
     // launch while the first one is still starting exits on the host's instance lock.
     fcitx::startProcess({ZT_HOST_EXECUTABLE, "--background"});
 }
+bool Broker::paused() const { return Clock::now() < pausedUntil_; }
 bool Broker::connect() {
     if (connected()) return true;
+    if (paused()) return false;
     const auto path = endpoint();
     sockaddr_un address{};
     if (path.empty() || path.front() != '/' || path.size() >= sizeof(address.sun_path)) return false;
@@ -92,7 +99,7 @@ std::optional<nlohmann::json> Broker::request(const std::string &context, const 
     fields["v"] = 1; fields["id"] = ++id_; fields["context"] = context; fields["op"] = op;
     // Text from the field (its program's name) may not be UTF-8: replaced, never thrown into Fcitx's event loop.
     const auto wire = fields.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) + '\n';
-    const auto deadline = Clock::now() + std::chrono::milliseconds(80);
+    const auto deadline = Clock::now() + replyWait;
     std::string response;
     size_t sent = 0;
     while (wire.size() <= maxFrame && sent < wire.size()) {
@@ -115,6 +122,8 @@ std::optional<nlohmann::json> Broker::request(const std::string &context, const 
         if (valid(parsed, id_, context) && parsed["ok"].get<bool>()) return std::optional<nlohmann::json>(std::in_place, parsed);
         break;
     }
+    // `ready` counts whole milliseconds, so it may give up just before the deadline.
+    if (Clock::now() >= deadline - std::chrono::milliseconds(2)) pausedUntil_ = Clock::now() + hungPause;
     disconnect();
     return std::nullopt;
 }

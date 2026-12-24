@@ -12,8 +12,8 @@ use std::f32::consts::PI;
 use std::time::Instant;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, window_border};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnchoredPositionMode, AnyElement, App, ClickEvent, Context, Decorations, Div, ElementId,
@@ -462,7 +462,7 @@ impl Render for WizardWindow {
             layers.push(div().absolute().inset_0().child(current).into_any_element());
         }
 
-        window_border().child(
+        crate::ui::window_surface(
             v().id("wizard")
                 .size_full()
                 .relative()
@@ -473,6 +473,8 @@ impl Render for WizardWindow {
                 .on_key_down(cx.listener(|this, event, window, cx| this.key_down(event, window, cx)))
                 .child(self.header(step, window, cx))
                 .child(div().relative().flex_1().min_h(px(0.)).overflow_hidden().children(layers)),
+            window,
+            cx,
         )
     }
 }

@@ -5,11 +5,17 @@
 #include <fcitx/inputpanel.h>
 #include <fcitx/userinterfacemanager.h>
 #include <iostream>
+#include <atomic>
 #include <chrono>
 #include <algorithm>
 #include <cstdlib>
 #include <stdexcept>
 #include <string_view>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <thread>
+#include <unistd.h>
 
 #define CHECK(x) do { if (!(x)) throw std::runtime_error("check failed at line " + std::to_string(__LINE__)); } while (false)
 namespace {
@@ -32,12 +38,64 @@ private:
     void forwardKeyImpl(const fcitx::ForwardKeyEvent &) override {}
     void updatePreeditImpl() override {}
 };
+sockaddr_un address(const std::string &path) {
+    sockaddr_un result{};
+    result.sun_family = AF_UNIX;
+    if (path.size() >= sizeof(result.sun_path)) throw std::runtime_error("socket path too long");
+    std::copy(path.begin(), path.end(), result.sun_path);
+    return result;
+}
+// Between the addon and the real host: holds back each reply for `delay` ms, as a busy computer does.
+class SlowHost {
+public:
+    std::string path = "/tmp/zt-slow-host-" + std::to_string(getpid());
+    std::atomic<int> delay{0};
+    explicit SlowHost(std::string host) : host_(std::move(host)), listener_(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) {
+        const auto name = address(path);
+        unlink(path.c_str());
+        CHECK(bind(listener_, reinterpret_cast<const sockaddr *>(&name), sizeof(name)) == 0);
+        CHECK(listen(listener_, 4) == 0);
+        worker_ = std::thread([this] { serve(); });
+    }
+    ~SlowHost() { stop_ = true; worker_.join(); close(listener_); unlink(path.c_str()); }
+private:
+    bool readable(int fd) { pollfd p{fd, POLLIN, 0}; return ::poll(&p, 1, 5) > 0; }
+    static bool forward(int from, int to) {
+        char buffer[65536];
+        const auto n = recv(from, buffer, sizeof(buffer), 0);
+        return n > 0 && send(to, buffer, static_cast<size_t>(n), MSG_NOSIGNAL) == n;
+    }
+    void serve() {
+        while (!stop_) {
+            if (!readable(listener_)) continue;
+            const int addon = accept(listener_, nullptr, nullptr);
+            const int host = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            const auto name = address(host_);
+            bool open = connect(host, reinterpret_cast<const sockaddr *>(&name), sizeof(name)) == 0;
+            while (open && !stop_) {
+                if (readable(addon)) open = forward(addon, host);
+                if (open && readable(host)) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+                    open = forward(host, addon);
+                }
+            }
+            close(host);
+            close(addon);
+        }
+    }
+    std::string host_;
+    int listener_;
+    std::atomic<bool> stop_{false};
+    std::thread worker_;
+};
 }
 int main(int argc, char **argv) {
     // A legacy setting must not show a list after Enter or interfere with automatic mixed typing.
     const bool mixedUpgrade = argc > 1 && std::string_view(argv[1]) == "mixed-upgrade";
     // `picker`: only the 符號與 Emoji checks, in Fcitx's own list (a Wayland session).
     const bool pickerOnly = argc > 1 && std::string_view(argv[1]) == "picker";
+    // `slow`: only what happens to a key whose reply is late.
+    const bool slowOnly = argc > 1 && std::string_view(argv[1]) == "slow";
     try {
         {
             zhuyintype::Broker broker;
@@ -65,6 +123,37 @@ int main(int argc, char **argv) {
             for(char c:s) if (!key(ic,static_cast<fcitx::KeySym>(c)))
                 throw std::runtime_error("key '" + std::string(1,c) + "' of \"" + std::string(s) + "\" was not accepted");
         };
+        if (slowOnly) {
+            SlowHost slow(std::getenv("ZT_IME_SOCKET"));
+            setenv("ZT_IME_SOCKET", slow.path.c_str(), 1);
+            Client c(instance.inputContextManager());
+            activate(c);
+            // The tone converts, the slowest key: a late reply is still the reply, and 3 is ˇ, not a digit.
+            type(c,"su");
+            const auto symbols = c.preedit();
+            slow.delay = 300;
+            CHECK(key(c,FcitxKey_3));
+            CHECK(c.preedit() == "你" && c.commits.empty());
+            slow.delay = 0;
+            CHECK(key(c,FcitxKey_Return));
+            CHECK(c.commits == std::vector<std::string>{"你"});
+            // No reply at all: the field keeps the symbols it showed, and the tone does not follow them as "3".
+            type(c,"su");
+            slow.delay = 1500;
+            const auto start = std::chrono::steady_clock::now();
+            CHECK(key(c,FcitxKey_3));
+            CHECK(c.commits.size() == 2 && c.commits.back() == symbols && c.preedit().empty());
+            // Until the host has had a moment, keys go to the application at once instead of waiting again.
+            CHECK(!key(c,FcitxKey_a));
+            CHECK(std::chrono::steady_clock::now() - start < std::chrono::milliseconds(1300));
+            slow.delay = 0;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1600));
+            type(c,"su3");
+            CHECK(c.preedit() == "你");
+            CHECK(key(c,FcitxKey_Return));
+            std::cout << "PASS real host broker: late replies keep the composition, a lost tone key is not a digit\n";
+            return 0;
+        }
         if (mixedUpgrade) {
             setenv("ZT_FCITX_PANEL", "1", 1);
             Client c(instance.inputContextManager());

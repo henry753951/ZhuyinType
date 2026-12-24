@@ -315,7 +315,11 @@ bool ZhuyinType::focus(fcitx::InputContext &ic, State &state) {
     state.panel = nullptr;
     static uint64_t serial = 0;
     state.context = "fcitx-" + std::to_string(getpid()) + "-" + std::to_string(++serial);
-    if (!broker_.connect()) { Broker::launchHost(); clear(ic); return false; }
+    if (!broker_.connect()) {
+        if (!broker_.paused()) Broker::launchHost();
+        clear(ic);
+        return false;
+    }
     auto fields = focusFields(ic, state);
     if (std::exchange(state.activated, false)) fields["activated"] = true;
     if (!state.secure && !privateField(ic.capabilityFlags())) addContext(ic, fields);
@@ -501,7 +505,13 @@ void ZhuyinType::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &even
         {"release", event.isRelease()}, {"repeat", event.rawKey().states().test(fcitx::KeyState::Repeat)}, {"secure", false},
         {"private", privateField(ic.capabilityFlags())}});
     if (!event.isRelease() && state.preedit.empty() && !privateField(ic.capabilityFlags())) addContext(ic, fields);
-    if (exchange(ic, state, "key", fields)) event.filterAndAccept();
+    const bool composing = !state.preedit.empty();
+    const bool handled = exchange(ic, state, "key", fields);
+    // The host was lost with this key.  The field keeps the symbols shown so far (recover); a key typed into them was
+    // the next symbol or the tone, never the character on its keycap (ㄕㄢ and 3 is not 「ㄕㄢ3」).
+    const bool lost = !broker_.connected() && composing && !event.isRelease() && key->key > 0x20 && key->key < 0x7f &&
+        (key->modifiers & ~0x02000000) == 0;
+    if (handled || lost) event.filterAndAccept();
 }
 void ZhuyinType::poll() {
     auto *ic = active_.get();

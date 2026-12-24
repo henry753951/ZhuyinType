@@ -26,6 +26,18 @@ pub fn h() -> Div {
     div().flex().flex_row().items_center()
 }
 
+/// The root of a settings or wizard window: rounded with the window on Linux, where the component library's root
+/// already draws the frame, its shadow and the resize edges (`gpui_kit::open_window`).  Another `window_border` in it
+/// is a second window inside the first.
+pub fn window_surface<E: Styled>(surface: E, window: &gpui_kit::Window, cx: &gpui_kit::App) -> E {
+    let radii = gpui_kit::component::window_corner_radii(window, cx);
+    surface
+        .rounded_tl(radii.top_left)
+        .rounded_tr(radii.top_right)
+        .rounded_bl(radii.bottom_left)
+        .rounded_br(radii.bottom_right)
+}
+
 /// Whether the window is narrow: the page's column has no room for decorations beside a row's text (the minimum
 /// window width and a little more).
 pub fn narrow(window: &gpui_kit::Window) -> bool {
