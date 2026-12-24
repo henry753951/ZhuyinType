@@ -171,8 +171,8 @@ impl Host {
     }
 
     /// A blur happened since the last call: the personal data should be written now.  The service does that after
-    /// the reply, without holding its lock, so the blur (TSF has 200 ms for it) and every other field's keys never
-    /// wait for the disk.
+    /// the reply, without holding its lock, so the blur (the application waits for it) and every other field's
+    /// keys never wait for the disk.
     pub fn take_flush(&mut self) -> bool {
         std::mem::take(&mut self.flush)
     }

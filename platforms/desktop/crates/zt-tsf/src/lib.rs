@@ -3,7 +3,7 @@
 //!
 //! The DLL handles keys, focus, the TSF composition and commits; the engine, the settings and the candidate window
 //! live in the ZhuyinType app, reached through the broker's named pipe (platforms/desktop/IPC.md).  Every COM entry
-//! point catches panics, and nothing here blocks an application for longer than one broker transaction (200 ms).
+//! point catches panics, and nothing here blocks an application for longer than one broker transaction (one second).
 //!
 //! The protocol, key and coordinate rules are plain Rust and tested on any system; the rest is Windows only.
 

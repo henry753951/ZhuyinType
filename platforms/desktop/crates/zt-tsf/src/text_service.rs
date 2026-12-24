@@ -1032,7 +1032,12 @@ impl TextService_Impl {
         handled: &Cell<bool>,
     ) {
         let caps_key = vk.0 == usize::from(VK_CAPITAL.0);
+        // When the host is lost with this key, the field keeps the symbols shown so far; a key typed into them was the
+        // next symbol or the tone, never the character on its keycap (ㄕㄢ and 3 is not 「ㄕㄢ3」).
+        let composing = self.composing.get() || load(&self.composition).is_some();
+        let lost = || composing && !release && typed_character(vk, flags).is_some_and(|typed| typed > 0x20);
         if !self.prepare(cookie, caps_key) {
+            handled.set(!self.broker.connected() && lost());
             if !self.focus_deferred.get() {
                 self.applying.set(true);
                 let _ = composition::finish(cookie, &self.composition, false);
@@ -1094,6 +1099,7 @@ impl TextService_Impl {
                 self.applying.set(true);
                 let _ = composition::finish(cookie, &self.composition, false);
                 self.applying.set(false);
+                handled.set(!self.broker.connected() && lost());
                 self.host_focused.set(false);
                 self.forget_host_state();
             }
