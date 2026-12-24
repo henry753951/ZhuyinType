@@ -19,6 +19,7 @@
 //! - **DPI.**  Created and moved per-monitor aware: sizes are the logical layout times the caret's monitor scale.
 
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::Instant;
 
 use std::sync::OnceLock;
@@ -76,7 +77,7 @@ use crate::accessible::{Accessible, Role};
 use crate::announce::{self, Shown};
 use crate::composition::per_monitor;
 use crate::module::instance;
-use crate::panel_draw::{self, Control, DirectWriteMeasure, Hit, Motion, Painter, graphics};
+use crate::panel_draw::{self, Control, DirectWriteMeasure, GraphicsCache, Hit, Motion, Painter};
 use crate::picker_draw;
 use crate::protocol::PanelUpdate;
 use crate::system_look;
@@ -228,6 +229,7 @@ enum Target {
 
 /// One of the two windows and its render target.
 struct Surface {
+    graphics: Rc<GraphicsCache>,
     window: Cell<HWND>,
     target: RefCell<Option<Target>>,
     /// The system draws the corners, border and shadow (Windows 11).
@@ -249,8 +251,9 @@ struct Surface {
 }
 
 impl Surface {
-    fn new(role: Role) -> Self {
+    fn new(role: Role, graphics: Rc<GraphicsCache>) -> Self {
         Self {
+            graphics,
             window: Cell::new(HWND::default()),
             target: RefCell::new(None),
             system_edge: Cell::new(false),
@@ -375,7 +378,7 @@ impl Surface {
             // The device went away (D2DERR_RECREATE_TARGET), or something drawn could not be (a font): a new target
             // and new graphics next time.
             self.target.borrow_mut().take();
-            panel_draw::reset_graphics();
+            self.graphics.clear();
             // SAFETY: our own window.
             let _ = unsafe { InvalidateRect(Some(window), None, false) };
         }
@@ -397,7 +400,7 @@ impl Surface {
         if window.is_invalid() {
             return None;
         }
-        let g = graphics()?;
+        let g = self.graphics.get()?;
         let properties = |kind, alpha| D2D1_RENDER_TARGET_PROPERTIES {
             r#type: kind,
             pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: alpha },
@@ -444,7 +447,7 @@ impl Surface {
         if self.target.borrow().is_some() {
             return;
         }
-        let Some(g) = graphics() else { return };
+        let Some(g) = self.graphics.get() else { return };
         let Some(target) = self.target() else { return };
         let draw = |base: &ID2D1RenderTarget| {
             // SAFETY: a valid target, drawn between BeginDraw and EndDraw.
@@ -590,7 +593,7 @@ impl Surface {
                 });
             } else {
                 self.target.borrow_mut().take();
-                panel_draw::reset_graphics();
+                self.graphics.clear();
             }
             SelectObject(memory, previous);
             let _ = DeleteObject(bitmap.into());
@@ -729,12 +732,13 @@ pub(crate) struct PanelWindow {
 
 impl PanelWindow {
     pub(crate) fn new() -> Self {
+        let graphics = Rc::new(GraphicsCache::default());
         Self {
             class: RefCell::new(Vec::new()),
             owner: Cell::new(HWND::default()),
             notify: Cell::new(HWND::default()),
-            panel: Surface::new(Role::List),
-            badge: Surface::new(Role::Badge),
+            panel: Surface::new(Role::List, Rc::clone(&graphics)),
+            badge: Surface::new(Role::Badge, graphics),
             state: RefCell::new(State::default()),
             warmed: Cell::new(HWND::default()),
             floating: Cell::new(false),
@@ -781,7 +785,7 @@ impl PanelWindow {
             return;
         }
         self.warmed.set(self.owner.get());
-        if graphics().is_none() || self.ensure(Kind::Badge).is_none() {
+        if self.badge.graphics.get().is_none() || self.ensure(Kind::Badge).is_none() {
             return;
         }
         let appearance = self.state.borrow().appearance;
@@ -802,6 +806,8 @@ impl PanelWindow {
     pub(crate) fn destroy(&self) {
         self.panel.destroy();
         self.badge.destroy();
+        // Both render targets are gone. Release their shared factories before COM can unload the DLL.
+        self.panel.graphics.clear();
         self.warmed.set(HWND::default());
         let class = std::mem::take(&mut *self.class.borrow_mut());
         if !class.is_empty() {
@@ -962,7 +968,7 @@ impl PanelWindow {
     }
 
     fn show(&self, panel: &Panel, caret: RECT, scale: f32) {
-        let Some(g) = graphics() else { return };
+        let Some(g) = self.panel.graphics.get() else { return };
         if self.ensure(Kind::Panel).is_none() {
             return;
         }
@@ -1188,7 +1194,7 @@ impl PanelWindow {
     }
 
     fn paint_panel(&self, dc: HDC) {
-        let Some(g) = graphics() else { return };
+        let Some(g) = self.panel.graphics.get() else { return };
         let state = self.state.borrow();
         let (Some(layout), Some(panel)) = (state.layout.clone(), state.panel.clone()) else { return };
         if let (Some(grid), Some(view)) = (state.picker.clone(), panel.picker.as_ref()) {
@@ -1242,7 +1248,7 @@ impl PanelWindow {
     }
 
     fn paint_badge(&self, dc: HDC) {
-        let Some(g) = graphics() else { return };
+        let Some(g) = self.badge.graphics.get() else { return };
         let state = self.state.borrow();
         let Some(text) = state.toast.clone() else { return };
         let (appearance, solid, accent) = (state.appearance, state.solid, state.accent);
@@ -1512,4 +1518,54 @@ fn caret_in_window(caret: RECT, window: HWND) -> bool {
     });
     let (x, y) = ((caret.left + caret.right) / 2, (caret.top + caret.bottom) / 2);
     known && (frame.left..=frame.right).contains(&x) && (frame.top..=frame.bottom).contains(&y)
+}
+
+#[cfg(test)]
+mod lifetime_tests {
+    use super::*;
+
+    #[test]
+    fn graphics_released_before_thread_exit() {
+        let windows = PanelWindow::new();
+        let first = windows.panel.graphics.get().expect("Direct2D and DirectWrite");
+        assert!(Rc::ptr_eq(&first, &windows.badge.graphics.get().unwrap()));
+        let weak = Rc::downgrade(&first);
+        drop(first);
+        assert!(weak.upgrade().is_some());
+        windows.destroy();
+        assert!(weak.upgrade().is_none(), "graphics survived TSF deactivation");
+        let next = Rc::downgrade(&windows.badge.graphics.get().expect("reactivation"));
+        assert!(next.upgrade().is_some());
+        drop(windows);
+        assert!(next.upgrade().is_none(), "graphics survived service drop");
+    }
+
+    #[test]
+    fn deactivating_one_service_preserves_other_services_on_the_thread() {
+        let a = PanelWindow::new();
+        let b = PanelWindow::new();
+        let first = Rc::downgrade(&a.panel.graphics.get().unwrap());
+        let second = Rc::downgrade(&b.panel.graphics.get().unwrap());
+        a.destroy();
+        assert!(first.upgrade().is_none());
+        assert!(second.upgrade().is_some());
+        b.destroy();
+        assert!(second.upgrade().is_none());
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop"]
+    fn hidden_badge_releases_target_and_graphics_on_each_deactivation() {
+        let windows = PanelWindow::new();
+        for _ in 0..30 {
+            windows.ensure(Kind::Badge).expect("hidden badge window");
+            windows.badge.prime(&["中", "英"], false);
+            assert!(windows.badge.target.borrow().is_some());
+            let weak = Rc::downgrade(&windows.badge.graphics.get().unwrap());
+            windows.destroy();
+            assert!(windows.badge.target.borrow().is_none());
+            assert!(windows.badge.window.get().is_invalid());
+            assert!(weak.upgrade().is_none());
+        }
+    }
 }

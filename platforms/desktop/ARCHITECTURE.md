@@ -74,6 +74,14 @@ Windows 執行檔在主機上以 `cargo xwin build --target x86_64-pc-windows-ms
 
 `tools/zt data fetch engine && tools/zt data compile` 會在 `data/build` 產生這些檔案，和 macOS App 相同。神經模型（重排序與字模型）在 macOS 上用 Core ML，這裡不載入；接口留在 composer 的 hook（`EngineSession::composer_mut`）。個人資料、`stats.json` 與 `corrections.jsonl` 放在 `zt_core::paths::data_dir`；設定與按鍵放在 `zt_core::paths::settings_file`。這些檔案都先寫到旁邊的暫存檔、寫進磁碟後再換上（`zt_core::settings::write_atomically`），當機或斷電後只會是舊的或新的內容。設定檔無法讀取時（寫到一半、手動改壞）先用預設值，第一次變更設定前把原檔留成 `settings.unreadable.json`，不會直接蓋掉使用者的設定與按鍵。試打工作階段在同一份 `EngineData` 上開自己的引擎，個人資料只在記憶體中；對應到記憶體的檔案是共用的。
 
+### Windows 文字服務的繪圖資源
+
+每個文字服務的候選字視窗與中英提示共用一份 Direct2D、DirectWrite 和字型快取。停用文字服務或釋放物件時，`PanelWindow::destroy` 先移除兩個繪圖目標和視窗，再清空快取。重新啟用時按需建立。同一執行緒上的其他文字服務有各自的快取。
+
+快取不可交由執行緒區域儲存空間（TLS）持有。Windows 在卸載 DLL 時可能持有載入鎖並執行解構函式，此時釋放 Direct2D 裝置可能等待顯示驅動程式的執行緒，而該執行緒也需要載入器才能結束。
+
+在有互動式桌面的 Windows 上，可於 `platforms/desktop` 執行 `cargo test -p zt-tsf hidden_badge -- --ignored`，重複建立隱藏的中英提示、繪製與釋放資源。
+
 ## 檢查輸入法
 
 `zt_core::health` 分成讀取系統與判斷兩部分：`probe_windows`（登錄、服務管理員、`SystemParametersInfo`、`wevtutil`、安裝資料夾的安全描述元）與 `probe_linux`（`fcitx5-setup status`、`fcitx5 --version`、使用者的 Fcitx 5 `profile`、環境變數、`gnome-extensions`）只讀取、回傳單純的資料結構；`windows::checks`、`linux::checks`、`common` 的函式把資料變成檢查結果，不碰系統，以假資料在任何平台上測試。每個檢查除了狀態與說明，還帶著「詳細資料」（`Check::details`：檢查了什麼、看到的值），頁面上展開才顯示。App（`crates/zhuyintype/src/health.rs`）在背景執行緒執行一次（`health::run` 回傳檢查結果與報告的其他段落），結果放在全域狀態供「檢查輸入法」頁與側欄使用；設定視窗打開與每次回到前景時重新檢查。服務是否有回應以一個它不支援的操作（`health`）試連線，任何回應都表示它在，並記下來回時間；這個操作不改變任何狀態。App 的記錄器把警告與錯誤另存一份在記憶體（`health::recent`，最多 40 行），供「回報問題」使用。

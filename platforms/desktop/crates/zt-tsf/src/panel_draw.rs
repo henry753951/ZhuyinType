@@ -44,7 +44,7 @@ pub(crate) enum Family {
     Zhuyin,
 }
 
-/// The factories, the bundled fonts and the text formats, once per thread.
+/// The factories, the bundled fonts and the text formats for one text service.
 pub(crate) struct Graphics {
     pub(crate) d2d: ID2D1Factory,
     dwrite: IDWriteFactory5,
@@ -55,24 +55,27 @@ pub(crate) struct Graphics {
     formats: RefCell<HashMap<(u32, i32, Family), IDWriteTextFormat>>,
 }
 
-thread_local! {
-    static GRAPHICS: RefCell<Option<Rc<Graphics>>> = const { RefCell::new(None) };
-}
+/// Shared by the two surfaces of a single text service. Never put these resources in thread-local storage:
+/// FLS cleanup at DLL detach runs under the loader lock, and releasing Direct2D can wait for a driver thread
+/// that needs the loader to exit.
+#[derive(Default)]
+pub(crate) struct GraphicsCache(RefCell<Option<Rc<Graphics>>>);
 
-/// This thread's graphics, made on first use; None when Direct2D or DirectWrite is unavailable.
-pub(crate) fn graphics() -> Option<Rc<Graphics>> {
-    GRAPHICS.with(|cell| {
-        if cell.borrow().is_none() {
-            *cell.borrow_mut() = Graphics::new().map(Rc::new);
+impl GraphicsCache {
+    pub(crate) fn get(&self) -> Option<Rc<Graphics>> {
+        if let Some(existing) = self.0.borrow().clone() {
+            return Some(existing);
         }
-        cell.borrow().clone()
-    })
-}
+        // Factory creation and destruction may call back into the host. Keep them outside the borrow.
+        let fresh = Rc::new(Graphics::new()?);
+        let current = self.0.borrow_mut().get_or_insert_with(|| Rc::clone(&fresh)).clone();
+        Some(current)
+    }
 
-/// Drops this thread's graphics, so the next frame makes them (and reads the fonts) again: after a frame Direct2D
-/// could not draw.
-pub(crate) fn reset_graphics() {
-    GRAPHICS.with(|cell| cell.borrow_mut().take());
+    pub(crate) fn clear(&self) {
+        let old = self.0.borrow_mut().take();
+        drop(old);
+    }
 }
 
 /// The directory this DLL was loaded from.
