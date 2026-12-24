@@ -1,8 +1,10 @@
 //! The broker connection: one named pipe per text service, one request at a time, bounded waits.
 //!
-//! - A transaction (write the request, read the reply) has 200 ms.  On timeout the I/O is cancelled, the pipe closed
-//!   and the key given back to the application; a request is never sent again, because its reply may have carried a
-//!   commit.
+//! - A transaction (write the request, read the reply) has one second.  An app that ended closes the pipe, which is
+//!   noticed at once; the wait is only for one still working (a tone converts the sentence, which on a slow or busy
+//!   computer takes far longer than usual), and giving up loses the composition.  On timeout the I/O is cancelled and
+//!   the pipe closed; a request is never sent again, because its reply may have carried a commit.
+//! - After such a timeout the app hangs: nothing connects for a second, so keys do not each wait as long again.
 //! - Connecting waits at most 100 ms in all for a busy pipe (every instance taken: many applications connecting at
 //!   once, as at sign-in), trying again whenever one frees; after a failure the next attempt is at least 250 ms
 //!   later, so a missing app costs a field nothing.
@@ -35,7 +37,10 @@ use windows::core::{HSTRING, PWSTR, w};
 
 use crate::protocol::{self, Frame, Reply};
 
-const TRANSACTION_MS: u64 = 200;
+const TRANSACTION_MS: u64 = 1000;
+const HUNG_PAUSE_MS: u64 = 1000;
+/// `GetTickCount64` moves in steps of up to 16 ms, so a wait may end this much before its deadline.
+const TICK_MS: u64 = 16;
 const BUSY_WAIT_MS: u64 = 100;
 const RETRY_MS: u64 = 250;
 
@@ -85,6 +90,8 @@ fn user_sid() -> Option<String> {
 pub(crate) struct BrokerClient {
     pipe: Cell<HANDLE>,
     retry_at: Cell<u64>,
+    /// The app did not answer in time: no connection before this, whatever `disconnect` is told.
+    paused_until: Cell<u64>,
     serial: Cell<u64>,
     busy: Cell<bool>,
 }
@@ -100,6 +107,7 @@ impl BrokerClient {
         Self {
             pipe: Cell::new(INVALID_HANDLE_VALUE),
             retry_at: Cell::new(0),
+            paused_until: Cell::new(0),
             serial: Cell::new(0),
             busy: Cell::new(false),
         }
@@ -115,10 +123,11 @@ impl BrokerClient {
     }
 
     pub(crate) fn connect(&self) -> bool {
-        if self.connected() {
-            return true;
-        }
-        if now() < self.retry_at.get() {
+        self.connected() || self.connect_to(endpoint)
+    }
+
+    fn connect_to(&self, endpoint: impl FnOnce() -> Option<String>) -> bool {
+        if now() < self.retry_at.get().max(self.paused_until.get()) {
             trace!("connect: waiting to retry");
             return false;
         }
@@ -200,23 +209,26 @@ impl BrokerClient {
         // Cleared on the way out even if the transaction panics (the COM method's guard catches it): a `busy` left
         // set would hand every later key to the application and keep any window on screen, the picker's included.
         let busy = Busy::set(&self.busy);
-        let reply = self.transaction(context, op, fields);
+        let deadline = now() + TRANSACTION_MS;
+        let reply = self.transaction(context, op, fields, deadline);
         drop(busy);
         trace!("request {op}: {}", if reply.is_some() { "ok" } else { "failed" });
         if reply.is_none() {
+            if now() + TICK_MS >= deadline {
+                self.paused_until.set(now() + HUNG_PAUSE_MS);
+            }
             self.disconnect(true);
         }
         reply
     }
 
-    fn transaction(&self, context: &str, op: &str, fields: Map<String, Value>) -> Option<Reply> {
+    fn transaction(&self, context: &str, op: &str, fields: Map<String, Value>, deadline: u64) -> Option<Reply> {
         let id = self.serial.get() + 1;
         if id >= 1 << 53 {
             return None;
         }
         self.serial.set(id);
         let outgoing = protocol::request_line(id, context, op, fields)?;
-        let deadline = now() + TRANSACTION_MS;
         let mut offset = 0;
         while offset < outgoing.len() {
             offset += self.transfer(Io::Write(&outgoing[offset..]), deadline)?;
@@ -297,4 +309,94 @@ impl Drop for Busy<'_> {
 enum Io<'a> {
     Write(&'a [u8]),
     Read(&'a mut [u8]),
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use serde_json::json;
+    use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+    use windows::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, PIPE_TYPE_BYTE, PIPE_WAIT};
+
+    use super::*;
+
+    /// An app that answers one request after `delay` (`None`: it ends without answering).
+    fn app(name: &str, delay: Option<Duration>) -> (String, std::thread::JoinHandle<()>) {
+        let path = format!("\\\\.\\pipe\\ZhuyinType-test-{}-{name}", std::process::id());
+        // SAFETY: a valid name; the handle is closed by the thread below.
+        let pipe = unsafe {
+            CreateNamedPipeW(
+                &HSTRING::from(&path),
+                PIPE_ACCESS_DUPLEX,
+                PIPE_TYPE_BYTE | PIPE_WAIT,
+                1,
+                65536,
+                65536,
+                0,
+                None,
+            )
+        };
+        assert!(!pipe.is_invalid());
+        let pipe = pipe.0 as usize;
+        let thread = std::thread::spawn(move || {
+            let pipe = HANDLE(pipe as *mut _);
+            let mut buffer = [0u8; 4096];
+            let mut count = 0u32;
+            // SAFETY: our pipe and local buffers; the client may already be connected, or gone when the reply is
+            // written.
+            unsafe {
+                let _ = ConnectNamedPipe(pipe, None);
+                ReadFile(pipe, Some(&mut buffer), Some(&mut count), None).unwrap();
+                if let Some(delay) = delay {
+                    std::thread::sleep(delay);
+                    let request: Value = serde_json::from_slice(&buffer[..count as usize]).unwrap();
+                    let reply = json!({
+                        "v": 1, "id": request["id"], "context": request["context"], "ok": true, "handled": true,
+                        "commit": "", "preedit": "", "cursor": 0, "candidates": false, "english": false,
+                        "composing": false,
+                    });
+                    let _ = WriteFile(pipe, Some(format!("{reply}\n").as_bytes()), Some(&mut count), None);
+                }
+                let _ = CloseHandle(pipe);
+            }
+        });
+        (path, thread)
+    }
+
+    #[test]
+    fn a_slow_reply_is_waited_for() {
+        let (path, thread) = app("slow", Some(Duration::from_millis(400)));
+        let broker = BrokerClient::new();
+        assert!(broker.connect_to(|| Some(path)));
+        assert!(broker.request("field", "key", Map::new()).is_some_and(|reply| reply.handled));
+        assert!(broker.connected());
+        thread.join().unwrap();
+    }
+
+    #[test]
+    fn a_hung_app_is_left_alone_for_a_while() {
+        let (path, thread) = app("hung", Some(Duration::from_millis(1300)));
+        let broker = BrokerClient::new();
+        assert!(broker.connect_to(|| Some(path)));
+        let start = Instant::now();
+        assert!(broker.request("field", "key", Map::new()).is_none());
+        assert!(start.elapsed() < Duration::from_millis(1250), "{:?}", start.elapsed());
+        // As the text service does after a late blur: this must not end the pause.
+        broker.disconnect(false);
+        assert!(!broker.connect_to(|| panic!("connected to a hung app")));
+        thread.join().unwrap();
+    }
+
+    #[test]
+    fn an_app_that_ended_is_noticed_at_once() {
+        let (path, thread) = app("ended", None);
+        let broker = BrokerClient::new();
+        assert!(broker.connect_to(|| Some(path)));
+        let start = Instant::now();
+        assert!(broker.request("field", "key", Map::new()).is_none());
+        assert!(start.elapsed() < Duration::from_millis(500), "{:?}", start.elapsed());
+        assert_eq!(broker.paused_until.get(), 0);
+        thread.join().unwrap();
+    }
 }

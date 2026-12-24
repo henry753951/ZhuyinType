@@ -2,10 +2,11 @@
 //! (platforms/desktop/IPC.md), a tiny zhuyin "engine" (standard layout keys to symbols; Space or a tone key commits,
 //! 「ㄓㄨㄥ」 becomes 中), and a log of every request.  Test machines only: it logs what is typed.
 //!
-//!   mock_broker.exe [--pipe \\.\pipe\NAME] [--log FILE] [--delay-ms N]
+//!   mock_broker.exe [--pipe \\.\pipe\NAME] [--log FILE] [--delay-ms N [--delay-key C]]
 //!
 //! The pipe allows the user's AppContainer apps too, so a test can see whether immersive apps reach it.  `--delay-ms`
-//! answers every key late (the text service gives up after 200 ms).
+//! answers every key late (the text service gives up after one second); with `--delay-key` only that key, such as a
+//! tone: `--delay-ms 400 --delay-key 6`, then ㄨㄣˊ (J P 6) must give 文.
 
 #[cfg(not(windows))]
 fn main() {
@@ -46,6 +47,7 @@ mod windows_main {
         fields: HashMap<String, Field>,
         log: Option<std::fs::File>,
         delay_ms: u64,
+        delay_key: Option<i64>,
     }
 
     fn symbol(key: i64, shift: bool) -> Option<&'static str> {
@@ -154,7 +156,7 @@ mod windows_main {
                 } else {
                     handled = composing;
                 }
-                if state.delay_ms > 0 {
+                if state.delay_ms > 0 && state.delay_key.is_none_or(|slow| slow == key) {
                     std::thread::sleep(std::time::Duration::from_millis(state.delay_ms));
                 }
             }
@@ -238,17 +240,20 @@ mod windows_main {
 
     pub(super) fn run() {
         let mut args = std::env::args().skip(1);
-        let (mut pipe_name, mut log, mut delay_ms) = (default_pipe(), None, 0);
+        let (mut pipe_name, mut log, mut delay_ms, mut delay_key) = (default_pipe(), None, 0, None);
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--pipe" => pipe_name = args.next().unwrap_or(pipe_name),
                 "--log" => log = args.next(),
                 "--delay-ms" => delay_ms = args.next().and_then(|value| value.parse().ok()).unwrap_or(0),
+                "--delay-key" => {
+                    delay_key = args.next().and_then(|key| key.chars().next()).map(|key| i64::from(u32::from(key)))
+                }
                 _ => {}
             }
         }
         let log = log.map(|path| OpenOptions::new().create(true).append(true).open(path).expect("open the log"));
-        let state = Arc::new(Mutex::new(State { fields: HashMap::new(), log, delay_ms }));
+        let state = Arc::new(Mutex::new(State { fields: HashMap::new(), log, delay_ms, delay_key }));
         if let Some(log) = state.lock().unwrap().log.as_mut() {
             let _ = writeln!(log, "listening on {pipe_name}");
         }

@@ -72,7 +72,7 @@ PY
     git add "$plist" platforms/desktop/Cargo.toml platforms/desktop/Cargo.lock
     git commit -q -m "$version: version (Info.plist build $build, the desktop workspace and Cargo.lock)
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"
     echo "Committed $version (build $build)."
   else
     echo "Info.plist and the desktop workspace already say $version."

@@ -12,6 +12,7 @@
 # so worktrees never rebuild each other's artefacts.  cargo-xwin's MSVC headers and libraries live in that target
 # directory too (XWIN_CACHE_DIR=<target>/xwin-cache, first copied from ~/.cache/cargo-xwin when that exists): one
 # shared cache unpacked by several builds at once ends up corrupt.
+# XWIN_ARCH is what packaging/windows/build.sh builds for: without it cargo-xwin downloads the ARM SDK over the cache.
 set -euo pipefail
 # The checkout's root from this file's place (not git: a git hook's GIT_DIR would make that answer the current
 # directory).
@@ -29,7 +30,7 @@ rsync -az --delete -e "ssh ${ssh_opts[*]}" \
   --exclude /references --exclude '.build*' --exclude .remote.env --exclude 'platforms/macos/.build' \
   "$root/" "$host:zhuyintype/work/$name/"
 target=\$HOME/zhuyintype/target/$name
-xwin='export XWIN_CACHE_DIR=${XWIN_CACHE_DIR:-$CARGO_TARGET_DIR/xwin-cache};
+xwin='export XWIN_ARCH=${XWIN_ARCH:-x86,x86_64} XWIN_CACHE_DIR=${XWIN_CACHE_DIR:-$CARGO_TARGET_DIR/xwin-cache};
   [ -d "$XWIN_CACHE_DIR" ] || [ ! -d ~/.cache/cargo-xwin ] || { mkdir -p "$CARGO_TARGET_DIR" &&
     cp -a ~/.cache/cargo-xwin "$XWIN_CACHE_DIR.tmp.$$" && mv "$XWIN_CACHE_DIR.tmp.$$" "$XWIN_CACHE_DIR"; } || true'
 exec ssh "${ssh_opts[@]}" "$host" "export PATH=\$HOME/.cargo/bin:\$PATH CARGO_TARGET_DIR=$target ZT_WORK=\$HOME/zhuyintype/work/$name; $xwin; cd \$ZT_WORK/platforms/desktop && $(printf '%q ' "$@")"
