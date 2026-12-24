@@ -39,9 +39,9 @@ if(BUILD_TESTING)
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/fcitx-test-paths.sh"
         CONTENT "system_addon_dir='$<TARGET_FILE_DIR:Fcitx5::Core>/fcitx5'\n")
     add_executable(fcitx-native-tests tests/NativeTest.cpp)
-    target_link_libraries(fcitx-native-tests PRIVATE zhuyintype-fcitx-core)
-    target_compile_options(fcitx-native-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     find_package(Threads REQUIRED)
+    target_link_libraries(fcitx-native-tests PRIVATE zhuyintype-fcitx-core Threads::Threads)
+    target_compile_options(fcitx-native-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     add_executable(fcitx-broker-tests tests/BrokerTest.cpp)
     target_link_libraries(fcitx-broker-tests PRIVATE zhuyintype-fcitx-core Threads::Threads)
     target_compile_options(fcitx-broker-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -66,6 +66,10 @@ if(BUILD_TESTING)
     add_test(NAME fcitx-picker COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/with-host.sh"
         "${ZT_IME_HOST}" "$<TARGET_FILE:fcitx-native-tests>" picker)
     set_tests_properties(fcitx-picker PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+    # A busy computer: the host's replies come late, or not at all.
+    add_test(NAME fcitx-slow-host COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/with-host.sh"
+        "${ZT_IME_HOST}" "$<TARGET_FILE:fcitx-native-tests>" slow)
+    set_tests_properties(fcitx-slow-host PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
 
     # Optional real application probe (a Qt Widgets window); the addon itself has no Qt dependency.
     find_package(Qt6 6.8 QUIET COMPONENTS Widgets)

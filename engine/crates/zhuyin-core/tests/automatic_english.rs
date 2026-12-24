@@ -11,6 +11,7 @@ const LEXICON: &str = "ㄋㄧˇ\t你\t-1
 ㄏㄠˇ\t好\t-1
 ㄧˇ\t以\t-1
 ㄇㄛˋ\t末\t-1
+ㄕㄢˇ\t閃\t-1
 ㄋㄧ\t妮\t-1";
 
 fn word(text: &str) -> bool {
@@ -411,4 +412,16 @@ fn numeric_edits_do_not_replay_the_previous_composition() {
     c.set_english_lookup(None);
     type_keys(&mut c, "1");
     assert_eq!(c.handle(KeyInput::Enter).commit.as_deref(), Some("ㄅ"));
+}
+
+#[test]
+fn digit_keys_inside_a_syllable_stay_a_final_and_a_tone() {
+    // ㄢ is the 0 key and ˇ the 3 key.
+    for (keys, expected) in
+        [("g03", "閃"), ("su3g03", "你閃"), ("g03g03", "閃閃"), ("GitHubg03", "GitHub閃"), ("20g03", "20閃")]
+    {
+        let mut c = composer();
+        type_keys(&mut c, keys);
+        assert_eq!(c.commit_all(), expected, "{keys}");
+    }
 }

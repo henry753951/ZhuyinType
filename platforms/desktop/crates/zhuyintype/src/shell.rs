@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, TitleBar, window_border};
+use gpui_kit::component::{Icon, TitleBar};
 
 use crate::ui::title_bar::title_bar;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -258,7 +258,7 @@ impl Render for SettingsWindow {
             Direction::Pop => -PUSH_SHIFT * (1. - eased),
         };
         let content = content.left(px(shift)).opacity(eased);
-        window_border().child(
+        crate::ui::window_surface(
             v().track_focus(&self.focus)
                 .size_full()
                 .bg(p.frame)
@@ -294,6 +294,8 @@ impl Render for SettingsWindow {
                         ),
                     ),
                 ),
+            window,
+            cx,
         )
     }
 }

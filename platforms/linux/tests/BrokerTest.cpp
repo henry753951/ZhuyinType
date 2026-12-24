@@ -106,9 +106,13 @@ int main() {
         exchange([](Json r){ return response(r).dump()+"\n{}\n"; },false);
         exchange([](Json){ return std::string(256*1024,'x'); },false);
         exchange([](Json){ return "{bad}\n"; },false);
+        // The host ended: noticed when the socket closes, not after the longest wait.
         const auto start=std::chrono::steady_clock::now();
         exchange([](Json){ std::this_thread::sleep_for(std::chrono::milliseconds(160)); return ""; },false);
         CHECK(std::chrono::steady_clock::now()-start < std::chrono::milliseconds(500));
+        // A slow reply is a reply; none within a second is a failure.
+        exchange([](Json r){ std::this_thread::sleep_for(std::chrono::milliseconds(400)); return response(r).dump()+'\n'; },true);
+        exchange([](Json r){ std::this_thread::sleep_for(std::chrono::milliseconds(1300)); return response(r).dump()+'\n'; },false);
         {
             // A program name in another encoding (an XIM client's file name, cut at 256 bytes): sent with U+FFFD,
             // never an exception out of Fcitx's key handler.

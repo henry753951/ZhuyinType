@@ -1,5 +1,6 @@
 #pragma once
 #include <nlohmann/json.hpp>
+#include <chrono>
 #include <optional>
 #include <string>
 
@@ -17,6 +18,8 @@ public:
     // Changes with every connection (a new socket may get the closed one's number).
     uint64_t generation() const { return generation_; }
     void disconnect();
+    // The host did not reply in time a moment ago: `connect` fails until it has had time to recover.
+    bool paused() const;
     std::optional<nlohmann::json> request(const std::string &context, const char *op,
                                          nlohmann::json fields = nlohmann::json::object());
     static std::string endpoint();
@@ -27,5 +30,6 @@ private:
     int fd_ = -1;
     int64_t id_ = 0;
     uint64_t generation_ = 0;
+    std::chrono::steady_clock::time_point pausedUntil_{};
 };
 }
