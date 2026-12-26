@@ -122,7 +122,9 @@ fn inputs(cx: &App) -> Inputs {
             (Some(error), _) => UpdateFacts::Failed(error.clone()),
             (None, Some(Found::Newer { version, .. })) => UpdateFacts::Newer(version.clone()),
             (None, Some(Found::Current)) => UpdateFacts::Current,
-            (None, Some(Found::Unsupported)) => UpdateFacts::Unsupported,
+            (None, Some(Found::Unsupported { newer })) => {
+                UpdateFacts::Unsupported(newer.clone().map(|(version, _)| version))
+            }
             (None, None) => UpdateFacts::Unknown,
         },
         None => UpdateFacts::Unknown,
@@ -226,6 +228,7 @@ pub fn apply(id: &'static str, fix: &Fix, cx: &mut App) {
         Fix::AddToInputList => Box::new(add_to_input_list),
         Fix::UseFcitx => Box::new(|| fcitx_setup("framework")),
         Fix::AddToFcitx => Box::new(|| fcitx_setup("enable")),
+        Fix::AddToIbus => Box::new(ibus_enable),
     };
     let state = cx.global_mut::<Health>();
     if state.fixing.is_some() {
@@ -262,13 +265,22 @@ fn add_to_input_list() -> anyhow::Result<()> {
 
 /// The package's helper (`fcitx5-setup framework|enable`), as 「改用 Fcitx 5」 above the page runs it.
 fn fcitx_setup(command: &str) -> anyhow::Result<()> {
-    let helper = fcitx_helper().ok_or_else(|| anyhow::anyhow!("找不到 fcitx5-setup"))?;
+    run_helper(&fcitx_helper().ok_or_else(|| anyhow::anyhow!("找不到 fcitx5-setup"))?, command)
+}
+
+/// The package's other helper (`ibus-setup enable`).
+fn ibus_enable() -> anyhow::Result<()> {
+    let helper = fcitx_helper().ok_or_else(|| anyhow::anyhow!("找不到 ibus-setup"))?;
+    run_helper(&helper.with_file_name("ibus-setup"), "enable")
+}
+
+fn run_helper(helper: &std::path::Path, command: &str) -> anyhow::Result<()> {
     let output = std::process::Command::new(helper).arg(command).output()?;
     if output.status.success() {
         return Ok(());
     }
     let reason = String::from_utf8_lossy(&output.stderr);
-    let reason = reason.trim().trim_start_matches("fcitx5-setup：");
+    let reason = reason.trim().trim_start_matches("fcitx5-setup：").trim_start_matches("ibus-setup：");
     anyhow::bail!("{}", if reason.is_empty() { output.status.to_string() } else { reason.to_owned() })
 }
 
@@ -305,7 +317,7 @@ pub fn report(scale: f32, cx: &App) -> String {
 
 /// `zhuyintype --health [--fix ID]`: the checks without a window, as 回報問題's text on stdout (support, tests).
 /// `--fix ID` first carries out that check's fix when it changes a setting (加入輸入法清單, 改用 Fcitx 5, 加入 Fcitx
-/// 5).  Another copy serving the input method counts as the running service.  The exit code is 1 when a check
+/// 5, 加入 IBus).  Another copy serving the input method counts as the running service.  The exit code is 1 when a check
 /// needs attention.
 pub fn command_line(fix: Option<&str>) -> i32 {
     let settings = zt_core::settings::Settings::open(zt_core::paths::settings_file());
@@ -357,6 +369,7 @@ pub fn command_line(fix: Option<&str>) -> i32 {
                 Some(Fix::AddToInputList) => Some(add_to_input_list),
                 Some(Fix::UseFcitx) => Some(|| fcitx_setup("framework")),
                 Some(Fix::AddToFcitx) => Some(|| fcitx_setup("enable")),
+                Some(Fix::AddToIbus) => Some(ibus_enable),
                 _ => None,
             };
         match work {

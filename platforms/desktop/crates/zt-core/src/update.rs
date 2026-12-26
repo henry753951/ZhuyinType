@@ -175,22 +175,22 @@ pub enum Found {
     Current,
     /// A newer version, with its notes.
     Newer { version: String, notes: String },
-    /// The installation cannot update itself (a development build, or no installer for it in the feed).
-    Unsupported,
+    /// The installation cannot update itself (a development build, files unpacked by hand, or no installer for it in
+    /// the feed); the newer version there is, with its notes.
+    Unsupported { newer: Option<(String, String)> },
 }
 
 /// Checks the feed against `current` (the signed-in user's app; installs nothing).
 pub fn check(current: &str) -> Result<Found> {
-    let Some(asset) = asset_key() else { return Ok(Found::Unsupported) };
-    let feed = fetch_feed()?;
-    if !feed.assets.contains_key(asset) {
-        return Ok(Found::Unsupported);
+    Ok(judge(fetch_feed()?, asset_key(), current))
+}
+
+fn judge(feed: Feed, asset: Option<&str>, current: &str) -> Found {
+    let newer = newer(&feed.version, current);
+    if !asset.is_some_and(|asset| feed.assets.contains_key(asset)) {
+        return Found::Unsupported { newer: newer.then_some((feed.version, feed.notes)) };
     }
-    Ok(if newer(&feed.version, current) {
-        Found::Newer { version: feed.version, notes: feed.notes }
-    } else {
-        Found::Current
-    })
+    if newer { Found::Newer { version: feed.version, notes: feed.notes } } else { Found::Current }
 }
 
 /// Downloads `asset` into `directory` (which only the updater can write) and verifies its length and signature
@@ -345,6 +345,25 @@ pub fn start_system_update(ask: bool) -> Result<()> {
     }
 }
 
+/// Linux: how the system's updater ended, from `systemctl show -p ActiveState -p Result`: an error once it failed,
+/// Ok while it runs or when it finished.
+#[cfg(target_os = "linux")]
+pub fn system_update_result() -> Result<()> {
+    let output = std::process::Command::new("systemctl")
+        .args(["show", "-p", "ActiveState", "-p", "Result", LINUX_UNIT])
+        .output()
+        .context("systemctl")?;
+    if unit_failed(&String::from_utf8_lossy(&output.stdout)) {
+        bail!("系統的更新程式沒有裝完，詳細原因見 journalctl -u {LINUX_UNIT}");
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn unit_failed(show: &str) -> bool {
+    show.lines().any(|line| line.trim() == "ActiveState=failed")
+}
+
 /// Linux: the identity (device, inode) of the file at this process's executable path; it changes when an update
 /// replaces the executable, and the app then starts the new one.
 #[cfg(unix)]
@@ -393,6 +412,24 @@ mod tests {
         changed["feed"] = FEED.replace("0.6.1", "9.9.9").into();
         assert!(parse_feed(&serde_json::to_vec(&changed).unwrap(), &key.verifying_key()).is_err());
         assert!(parse_feed(b"{}", &key.verifying_key()).is_err());
+    }
+
+    #[test]
+    fn a_copy_without_a_package_still_learns_of_newer_versions() {
+        let feed = || serde_json::from_str::<Feed>(FEED).unwrap();
+        let newer = Some(("0.6.1".to_owned(), "https://example.org/notes".to_owned()));
+        assert_eq!(judge(feed(), None, "0.6.0"), Found::Unsupported { newer: newer.clone() });
+        assert_eq!(judge(feed(), Some("linux-deb"), "0.6.0"), Found::Unsupported { newer });
+        assert_eq!(judge(feed(), None, "0.6.1"), Found::Unsupported { newer: None });
+        assert!(matches!(judge(feed(), Some("windows-x64"), "0.6.0"), Found::Newer { .. }));
+        assert_eq!(judge(feed(), Some("windows-x64"), "0.6.1"), Found::Current);
+    }
+
+    #[test]
+    fn a_failed_unit_is_told_from_a_running_one() {
+        assert!(unit_failed("Result=exit-code\nActiveState=failed\n"));
+        assert!(!unit_failed("Result=success\nActiveState=activating\n"));
+        assert!(!unit_failed("Result=success\nActiveState=inactive\n"));
     }
 
     #[test]

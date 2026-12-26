@@ -21,6 +21,11 @@ bool run(const std::string &command) {
     gint code = 0;
     return g_spawn_command_line_sync(command.c_str(), nullptr, nullptr, &code, nullptr) && g_spawn_check_wait_status(code, nullptr);
 }
+// Under IBus (ibus.sh) one engine serves every field; under Fcitx 5 each has its own state.
+bool activate() {
+    if (g_getenv("ZT_PROBE_IBUS")) return run("sh -c 'ibus engine zhuyintype; test \"$(ibus engine)\" = zhuyintype'"); // It fails without setxkbmap, after switching.
+    return run("fcitx5-remote -s zhuyintype") && run("fcitx5-remote -o");
+}
 std::string text(const Field &field) { return gtk_entry_get_text(GTK_ENTRY(field.entry)); }
 std::string xid(GtkWidget *window) { return std::to_string(GDK_WINDOW_XID(gtk_widget_get_window(window))); }
 
@@ -46,8 +51,7 @@ gboolean tick(gpointer data) {
     const auto composed = [](const Field &field, const char *expected) { return field.preedit == expected; };
     switch (probe.phase) {
     case 0:
-        if (!run("xdotool windowfocus --sync " + xid(probe.window)) || !run("fcitx5-remote -s zhuyintype") ||
-            !run("fcitx5-remote -o") || !type("su3cl3")) { finish(probe, 2, "xdotool or fcitx5-remote"); return G_SOURCE_REMOVE; }
+        if (!run("xdotool windowfocus --sync " + xid(probe.window)) || !activate() || !type("su3cl3")) { finish(probe, 2, "xdotool, fcitx5-remote or ibus"); return G_SOURCE_REMOVE; }
         ++probe.phase; probe.settle = 0;
         break;
     case 1:
@@ -59,7 +63,7 @@ gboolean tick(gpointer data) {
         if (++probe.settle < 10) break;
         if (text(probe.first) != "你好" || !text(probe.second).empty()) { finish(probe, 3, "moving to another field"); return G_SOURCE_REMOVE; }
         // Each GTK field has an input context of its own, which starts in the group's first input method.
-        if (!run("fcitx5-remote -o") || !type("su3")) { finish(probe, 2, "xdotool or fcitx5-remote"); return G_SOURCE_REMOVE; }
+        if (!activate() || !type("su3")) { finish(probe, 2, "xdotool, fcitx5-remote or ibus"); return G_SOURCE_REMOVE; }
         ++probe.phase; probe.settle = 0;
         break;
     case 3:
@@ -72,7 +76,7 @@ gboolean tick(gpointer data) {
         if (text(probe.second) != "你" || !text(probe.other).empty() || text(probe.first) != "你好") {
             finish(probe, 3, "moving to another window"); return G_SOURCE_REMOVE;
         }
-        if (!run("fcitx5-remote -o") || !type("cl3")) { finish(probe, 2, "xdotool or fcitx5-remote"); return G_SOURCE_REMOVE; }
+        if (!activate() || !type("cl3")) { finish(probe, 2, "xdotool, fcitx5-remote or ibus"); return G_SOURCE_REMOVE; }
         ++probe.phase; probe.settle = 0;
         break;
     case 5:

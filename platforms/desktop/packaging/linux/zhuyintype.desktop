@@ -8,5 +8,5 @@ TryExec=zhuyintype
 Icon=zhuyintype
 Terminal=false
 Categories=Settings;
-Keywords=注音;輸入法;ㄅㄆㄇ;Zhuyin;Bopomofo;Fcitx;input method;
+Keywords=注音;輸入法;ㄅㄆㄇ;Zhuyin;Bopomofo;Fcitx;IBus;input method;
 SingleMainWindow=true

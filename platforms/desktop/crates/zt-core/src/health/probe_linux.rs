@@ -1,18 +1,22 @@
-//! Linux: reads the facts `linux::checks` judges.  Runs the package's helper (`fcitx5-setup status`) and, on GNOME
+//! Linux: reads the facts `linux::checks` judges.  Runs the package's helpers (`fcitx5-setup`, `ibus-setup status`) and, on GNOME
 //! under Wayland, `gnome-extensions`; reads the session's environment and `/etc/os-release`.  Off the UI thread.
 
 use std::path::Path;
 use std::process::Command;
 
-use super::linux::{FcitxProfile, FcitxStatus, IM_VARIABLES, KIMPANEL_EXTENSION, LinuxFacts};
+use super::linux::{FcitxProfile, FcitxStatus, IM_VARIABLES, IbusStatus, KIMPANEL_EXTENSION, LinuxFacts};
 use super::report::System;
 
-/// The facts; `helper` is `fcitx5-setup` when it is installed.
+/// The facts; `helper` is `fcitx5-setup` when it is installed (`ibus-setup` lies beside it).
 #[must_use]
 pub fn probe(helper: Option<&Path>) -> LinuxFacts {
     let fcitx = helper.and_then(|helper| {
         let output = Command::new(helper).arg("status").output().ok()?;
         Some(FcitxStatus::parse(&String::from_utf8_lossy(&output.stdout)))
+    });
+    let ibus = helper.and_then(|helper| {
+        let output = Command::new(helper.with_file_name("ibus-setup")).arg("status").output().ok()?;
+        Some(IbusStatus::parse(&String::from_utf8_lossy(&output.stdout)))
     });
     let other_modules = ["GTK_IM_MODULE", "QT_IM_MODULE", "XMODIFIERS"]
         .into_iter()
@@ -27,6 +31,7 @@ pub fn probe(helper: Option<&Path>) -> LinuxFacts {
     let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     LinuxFacts {
         fcitx,
+        ibus,
         other_modules,
         wayland,
         gnome,

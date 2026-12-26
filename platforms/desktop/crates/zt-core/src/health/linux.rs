@@ -1,6 +1,6 @@
-//! Linux: typing reaches ZhuyinType through Fcitx 5, so it must be installed, running as this session's input
-//! method framework, have ZhuyinType in its list and have loaded its addon.  The facts come from the package's
-//! helper (`fcitx5-setup status`, packaging/linux) and the session's environment (`probe_linux`).
+//! Linux: typing reaches ZhuyinType through the session's input method framework, Fcitx 5 or IBus (GNOME's): it must
+//! run, have ZhuyinType in its list and have loaded its addon or engine.  The facts come from the package's helpers
+//! (`fcitx5-setup status` and `ibus-setup status`, packaging/linux) and the session's environment (`probe_linux`).
 
 use super::{Check, Fix, Status};
 
@@ -42,11 +42,49 @@ impl FcitxStatus {
     }
 }
 
+/// What `ibus-setup status` printed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IbusStatus {
+    pub installed: bool,
+    pub running: bool,
+    /// The running IBus knows the engine (None: not known, IBus is not running).
+    pub engine_loaded: Option<bool>,
+    /// ZhuyinType is in the user's input sources.
+    pub in_sources: bool,
+}
+
+impl IbusStatus {
+    /// Reads the helper's `key=value` lines.
+    #[must_use]
+    pub fn parse(status: &str) -> Self {
+        let is = |line: &str| status.lines().any(|found| found.trim() == line);
+        Self {
+            installed: is("ibus=installed"),
+            running: is("running=yes"),
+            engine_loaded: match (is("engine=loaded"), is("engine=not-loaded")) {
+                (true, _) => Some(true),
+                (_, true) => Some(false),
+                _ => None,
+            },
+            in_sources: is("sources=added"),
+        }
+    }
+}
+
+/// Which framework carries this session's typing: Fcitx 5 when it runs, else a running IBus.
+#[must_use]
+pub fn uses_ibus(fcitx: Option<&FcitxStatus>, ibus: Option<&IbusStatus>) -> bool {
+    ibus.is_some_and(|ibus| ibus.running)
+        && !fcitx.is_some_and(|fcitx| fcitx.running || fcitx.framework.starts_with("fcitx5"))
+}
+
 /// What `probe_linux` read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LinuxFacts {
     /// The helper's answer (None: the helper is not installed, as in a development build).
     pub fcitx: Option<FcitxStatus>,
+    /// `ibus-setup`'s answer (None: the helper is not installed).
+    pub ibus: Option<IbusStatus>,
     /// `GTK_IM_MODULE`, `QT_IM_MODULE` and `XMODIFIERS` that name another framework (`GTK_IM_MODULE=ibus`).
     pub other_modules: Vec<String>,
     /// `XDG_SESSION_TYPE` is `wayland`.
@@ -129,6 +167,12 @@ pub fn input_lines(facts: &LinuxFacts) -> Vec<(String, String)> {
             lines.push(("Fcitx 5 已載入 ZhuyinType".to_owned(), super::details::flag(fcitx.addon_loaded)));
         }
     }
+    if let Some(ibus) = &facts.ibus {
+        lines.push(("IBus 已安裝".to_owned(), flag(ibus.installed)));
+        lines.push(("IBus 執行中".to_owned(), flag(ibus.running)));
+        lines.push(("IBus 已載入 ZhuyinType".to_owned(), super::details::flag(ibus.engine_loaded)));
+        lines.push(("在 IBus 的輸入法清單中".to_owned(), flag(ibus.in_sources)));
+    }
     lines.push(("Fcitx 5 版本".to_owned(), facts.fcitx_version.clone().unwrap_or_else(|| "不明".to_owned())));
     if let Some(profile) = &facts.profile {
         let list = |items: &[String]| if items.is_empty() { "沒有".to_owned() } else { items.join("、") };
@@ -156,6 +200,11 @@ pub fn input_lines(facts: &LinuxFacts) -> Vec<(String, String)> {
 /// The checks, in the order the page lists them.
 #[must_use]
 pub fn checks(facts: &LinuxFacts) -> Vec<Check> {
+    if let Some(ibus) = facts.ibus.as_ref().filter(|ibus| uses_ibus(facts.fcitx.as_ref(), Some(ibus))) {
+        let mut checks = ibus_checks(ibus);
+        checks.extend(wayland(&LinuxFacts { kimpanel: None, ..facts.clone() }));
+        return checks;
+    }
     let Some(fcitx) = &facts.fcitx else {
         return vec![Check::new(
             "fcitx",
@@ -168,8 +217,8 @@ pub fn checks(facts: &LinuxFacts) -> Vec<Check> {
         return vec![Check::new(
             "fcitx",
             Status::Error,
-            "沒有安裝 Fcitx 5",
-            "ZhuyinType 透過 Fcitx 5 接收按鍵。請以套件管理員安裝 fcitx5，再登出、登入一次。",
+            "沒有執行中的輸入法框架",
+            "ZhuyinType 透過 Fcitx 5 或 IBus 接收按鍵，兩個都沒有在執行。請以套件管理員安裝 fcitx5，再登出、登入一次。",
         )];
     }
     let version = facts.fcitx_version.clone().unwrap_or_else(|| "不明".to_owned());
@@ -192,6 +241,41 @@ pub fn checks(facts: &LinuxFacts) -> Vec<Check> {
     checks
 }
 
+/// IBus carries the typing (GNOME).
+fn ibus_checks(ibus: &IbusStatus) -> Vec<Check> {
+    let sources = if ibus.in_sources {
+        Check::ok("ibus-list", "已加入 IBus 的輸入法", "用系統的切換鍵（GNOME 是 Super＋空白鍵）切換到 ZhuyinType。")
+    } else {
+        Check::new(
+            "ibus-list",
+            Status::Error,
+            "沒有加入 IBus 的輸入法",
+            "輸入法清單中沒有 ZhuyinType。加入後就能切換到它，原有的輸入法都保留。",
+        )
+        .with_fix(Fix::AddToIbus)
+    };
+    let mut checks = vec![
+        Check::ok("ibus", "IBus 正在執行", "這個工作階段的輸入法框架是 IBus。")
+            .with_detail("執行中", super::yes_no(ibus.running)),
+        sources.with_detail("在清單中", super::yes_no(ibus.in_sources)),
+    ];
+    if let Some(loaded) = ibus.engine_loaded {
+        let check = if loaded {
+            Check::ok("ibus-engine", "IBus 已載入 ZhuyinType", "按鍵會送到 ZhuyinType 的輸入法服務。")
+        } else {
+            Check::new(
+                "ibus-engine",
+                Status::Error,
+                "IBus 沒有載入 ZhuyinType",
+                "IBus 可能在安裝 ZhuyinType 之前就已啟動。重新載入後即可使用；仍然不行時請登出再登入一次。",
+            )
+            .with_fix(Fix::AddToIbus)
+        };
+        checks.push(check.with_detail("已載入", super::yes_no(loaded)));
+    }
+    checks
+}
+
 fn framework(fcitx: &FcitxStatus) -> Check {
     if fcitx.running {
         return Check::ok("fcitx", "Fcitx 5 正在執行", "這個工作階段的輸入法框架是 Fcitx 5。");
@@ -208,7 +292,7 @@ fn framework(fcitx: &FcitxStatus) -> Check {
         "fcitx",
         Status::Error,
         "Fcitx 5 沒有在執行",
-        "打字時不會用到 ZhuyinType。這台電腦的輸入法框架可能是 IBus（GNOME 的預設）；改用 Fcitx 5 後，登出再登入一次即可。",
+        "打字時不會用到 ZhuyinType。把輸入法框架設為 Fcitx 5 後，登出再登入一次即可。",
     )
     .with_fix(Fix::UseFcitx)
 }
@@ -311,6 +395,28 @@ mod tests {
             kimpanel: None,
             ..LinuxFacts::default()
         }
+    }
+
+    #[test]
+    fn ibus_carries_the_typing_unless_fcitx_does() {
+        let ibus = |engine: &str, sources: &str| {
+            IbusStatus::parse(&format!("ibus=installed\nrunning=yes\nengine={engine}\nsources={sources}\n"))
+        };
+        let facts =
+            |fcitx: FcitxStatus, ibus: IbusStatus| LinuxFacts { fcitx: Some(fcitx), ibus: Some(ibus), ..fine() };
+        let stopped = || status("no", "unknown", "absent", "other");
+        let working = checks(&facts(stopped(), ibus("loaded", "added")));
+        assert_eq!(super::super::problems(&working), 0, "{working:#?}");
+        assert_eq!(working.iter().map(|check| check.id).collect::<Vec<_>>(), ["ibus", "ibus-list", "ibus-engine"]);
+        let absent = checks(&facts(FcitxStatus::parse("fcitx5=missing\n"), ibus("not-loaded", "absent")));
+        assert_eq!(find(&absent, "ibus-list").unwrap().fix, Some(Fix::AddToIbus));
+        assert_eq!(find(&absent, "ibus-engine").unwrap().status, Status::Error);
+        // Both run, or Fcitx 5 is chosen for the next sign-in: Fcitx 5 it is.
+        for fcitx in [status("yes", "loaded", "added", "fcitx5"), status("no", "unknown", "added", "fcitx5-next-login")]
+        {
+            assert!(find(&checks(&facts(fcitx, ibus("loaded", "added"))), "fcitx").is_some());
+        }
+        assert!(find(&checks(&facts(stopped(), IbusStatus::default())), "fcitx").is_some());
     }
 
     fn find<'a>(checks: &'a [Check], id: &str) -> Option<&'a Check> {

@@ -101,7 +101,32 @@ fn tick(cx: &mut App) {
         install(false, cx);
     }
     #[cfg(target_os = "linux")]
-    restart_if_replaced(cx);
+    {
+        watch_installation(cx);
+        restart_if_replaced(cx);
+    }
+}
+
+/// Linux: says so on 關於 when the system's updater failed (Windows ends this app when its installer starts), instead
+/// of 「安裝中…」 for as long as this copy runs.
+#[cfg(target_os = "linux")]
+fn watch_installation(cx: &mut App) {
+    if state(cx).install_started.is_none() || state(cx).installing.is_none() {
+        return;
+    }
+    let task = cx.background_executor().spawn(async { update::system_update_result() });
+    cx.spawn(async move |cx| {
+        if let Err(error) = task.await {
+            cx.update(|cx| {
+                let state = cx.global_mut::<Updates>();
+                if let Some(version) = state.installing.clone() {
+                    finish_install(state, &version, Err(error));
+                }
+                cx.refresh_windows();
+            });
+        }
+    })
+    .detach();
 }
 
 /// Nothing is being composed and no settings or wizard window is open.
@@ -197,6 +222,7 @@ fn finish_install(state: &mut Updates, version: &str, result: anyhow::Result<()>
         Err(error) => {
             log::warn!("update: {error:#}");
             state.installing = None;
+            state.install_started = None;
             state.error = Some(format!("{error:#}"));
             // Not again until the next check.
             state.found = None;

@@ -14,13 +14,14 @@ homepage: https://github.com/henry753951/ZhuyinType
 license: AGPL-3.0-only
 changelog: ${ZT_STAGE}/changelog.yml
 description: |-
-  注音輸入法（Fcitx 5），整句選字
+  注音輸入法（Fcitx 5 與 IBus），整句選字
   ZhuyinType 是開源的注音輸入法，以整句選字為主，詞庫與語言模型隨套件安裝。
-  這個套件包含 Fcitx 5 的輸入法 addon、設定程式「ZhuyinType 設定」，以及登入後
-  在背景執行的輸入法服務。安裝後在 Fcitx 5 的輸入方式中加入 ZhuyinType 即可使用。
+  這個套件包含 Fcitx 5 的 addon 與 IBus 的輸入法引擎、設定程式「ZhuyinType 設定」，以及登入後
+  在背景執行的輸入法服務。登入後會自動加入目前輸入法框架的清單。
 
+# Either framework: IBus is already there on GNOME (Ubuntu, Fedora), and then Fcitx 5 is not pulled in beside it.
 depends:
-  - fcitx5 (>= 5.1.9)
+  - fcitx5 (>= 5.1.7) | ibus (>= 1.5.29)
   - libvulkan1
   - libegl1
   - libwayland-client0
@@ -34,7 +35,7 @@ recommends:
 overrides:
   rpm:
     depends:
-      - fcitx5 >= 5.1.9
+      - (fcitx5 >= 5.1.7 or ibus >= 1.5.29)
       - libvulkan.so.1()(64bit)
       - libEGL.so.1()(64bit)
       - libwayland-client.so.0()(64bit)
@@ -85,6 +86,9 @@ contents:
     expand: true
   - src: ${ZT_STAGE}/usr/share/fcitx5/inputmethod/zhuyintype.conf
     dst: /usr/share/fcitx5/inputmethod/zhuyintype.conf
+    expand: true
+  - src: ${ZT_STAGE}/usr/share/ibus/component/zhuyintype.xml
+    dst: /usr/share/ibus/component/zhuyintype.xml
     expand: true
   # The lexicon, language models and their notices.
   - src: ${ZT_STAGE}/usr/share/zhuyintype
@@ -154,4 +158,4 @@ deb:
   compression: xz
 rpm:
   compression: zstd
-  summary: 注音輸入法（Fcitx 5），整句選字
+  summary: 注音輸入法（Fcitx 5 與 IBus），整句選字

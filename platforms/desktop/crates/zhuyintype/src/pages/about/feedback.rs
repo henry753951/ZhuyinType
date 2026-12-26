@@ -89,7 +89,10 @@ fn steps(cx: &App) -> impl IntoElement + use<> {
             move |_, _, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(command.to_owned())),
             cx,
         )))
-        .row(ui::row("remove-fcitx", "移除輸入方式").subtitle("在 Fcitx 5 設定的輸入法清單中刪除 ZhuyinType"))
+        .row(
+            ui::row("remove-fcitx", "移除輸入方式")
+                .subtitle("在 Fcitx 5 或系統（GNOME「鍵盤」）的輸入法清單中刪除 ZhuyinType"),
+        )
         .footer(
             "自訂詞、記住的字詞與設定會保留在 ~/.local/share/zhuyintype 與 ~/.config/zhuyintype，\
              要一併刪除時請自行移除這兩個資料夾。",

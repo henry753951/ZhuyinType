@@ -1,4 +1,4 @@
-# ZhuyinType：Linux 輸入法（Fcitx 5 addon）
+# ZhuyinType：Linux 輸入法（Fcitx 5 addon 與 IBus 引擎）
 
 Fcitx 5 addon 負責作業系統焦點、按鍵、組字與文字送達；輸入法服務 `zhuyintype`（`platforms/desktop`，GPUI）負責引擎、`InputController`、設定、快捷鍵與候選字視窗。addon 透過本機 Unix socket 使用 [IPC.md](../desktop/IPC.md) 的 broker 協定 v1，只依賴 Fcitx 5 與 nlohmann/json；引擎與介面在服務的行程中執行。
 
@@ -13,10 +13,10 @@ tools/zt --remote build desktop                 # 在 GPU 主機上：zhuyintype
 tools/zt --remote check desktop                 # 再加 cargo test 與 addon 的 CTest
 ```
 
-單獨建置 addon 需要 Linux、C++20、CMake 3.24、Fcitx 5 5.1.9 以上、nlohmann/json 3.11 以上。Debian／Ubuntu 的開發套件：
+單獨建置 addon 需要 Linux、C++20、CMake 3.24、Fcitx 5 5.1.7 以上、IBus 1.5.29 以上、nlohmann/json 3.11 以上。Debian／Ubuntu 的開發套件：
 
 ```sh
-sudo apt-get install cmake ninja-build libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev nlohmann-json3-dev
+sudo apt-get install cmake ninja-build libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev libibus-1.0-dev nlohmann-json3-dev
 cmake -S platforms/linux -B build-addon -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
 cmake --build build-addon
 ```
@@ -43,6 +43,16 @@ cmake --build build-addon
 - 送出 Qt 公開 key enum 與 modifier flags（協定沿用的數值），包含 Shift 左右、放開與重複事件；焦點後首個一般按鍵的 lock 狀態透過同 context 的 `focus.capsLock` 同步，Caps Lock 鍵本身由服務切換一次。Fcitx client preedit 游標從 UTF-16 轉成 UTF-8 位移；`focus.inlinePreedit` 回報欄位能力，未支援行內組字時由服務的候選字視窗顯示組字。Fcitx 原生面板保持空白，候選字一律由服務的視窗顯示。
 - 密碼、敏感、Disable 欄位先通知服務清除組字與待提交文字、暫停學習，隨後放行按鍵。這些欄位的按鍵與文字不序列化。addon 只在欄位支援 SurroundingText 時讀取游標前的文字（〈前文〉），不記錄輸入內容。
 
+## IBus 引擎
+
+`ibus/Engine.cpp` 是 IBus 依 `/usr/share/ibus/component/zhuyintype.xml` 啟動的程式 `ibus-engine-zhuyintype`。按鍵轉換與 broker 連線（`src/Keys.cpp`、`src/Broker.cpp`）和 addon 是同一份，這兩個檔不使用 Fcitx 或 IBus 的函式庫。協定、焦點、逾時與服務中斷的處理和上一節相同，差別如下：
+
+- 組字以 `IBUS_ENGINE_PREEDIT_COMMIT` 顯示：失焦與 `reset` 時由 IBus 或程式的 IBus 模組把組字送進原欄位，引擎不再送服務在 `blur` 回傳的同一段文字。
+- 每次取得焦點，IBus 告訴引擎程式的名稱（`has-focus-id`，例如 `gtk3-im:gedit`），用來分開各程式的前文。
+- X11 由服務畫候選字視窗；Wayland（`XDG_SESSION_TYPE` 或 `WAYLAND_DISPLAY`）由 IBus 顯示清單，注音、頁碼與提示合成一行輔助文字。`ZT_IBUS_PANEL` 可指定（測試）。
+- IBus 沒有粗體：↓ 會改的詞用雙底線，自動修正的字用低底線。
+- 選單（GNOME 右上角的輸入法選單）和 Fcitx 5 的相同，頂端列顯示「中」「英」「简」。
+
 ## 測試
 
 ```sh
@@ -58,6 +68,8 @@ platforms/desktop/scripts/remote.sh scripts/build.sh linux --test
 | `fcitx-application-delivery-hidpi` | 同上，服務以 `GPUI_X11_SCALE_FACTOR=2` 執行（HiDPI 的 X11 桌面）：Fcitx 的游標位置是 X 的像素，候選字視窗仍在游標旁 | `zhuyintype --background` |
 | `fcitx-focus-change` | Qt 測試程式組字到一半時焦點移到同一視窗的另一個欄位、再移到另一個視窗：組字只送進原欄位一次 | `zhuyintype --background` |
 | `fcitx-gtk-focus-change` | 同上，GTK 3 測試程式（Fcitx 的 GTK 模組，每個欄位各有 context，失焦時自己送出組字） | `zhuyintype --background` |
+| `ibus-delivery`、`ibus-focus`、`ibus-gtk` | 同一批 Qt 與 GTK 3 測試程式，經 `ibus-daemon` 與 IBus 引擎 | `zhuyintype --background` |
+| `ibus-panel` | IBus 顯示清單（Wayland 的作法）：組字、列與按鍵標籤、選字、送出、選單切換中英 | `zhuyintype --background` |
 | `fcitx-self-host-settings` | 服務自己的設定視窗（快捷鍵頁的搜尋欄位）經 XIM、Fcitx addon 回到同一個行程，收到「你好」 | `zhuyintype --page keys` |
 
 需要服務的六項以 `ZT_IME_HOST`（CMake 參數，`build.sh` 指定剛建置的 `zhuyintype`）啟動服務：`--background --ime-socket PATH --lexicon PATH`（自身設定欄位那一項改用 `--page keys` 開啟設定視窗），設定與個人資料在暫存目錄。服務是 GPUI 程式，沒有顯示器時會結束，所以 `with-host.sh` 在沒有 `DISPLAY` 時自己開一個 Xvfb。`build.sh --test` 設定 `ZT_REQUIRE_HOST=1`：服務沒有提供 broker 時這六項失敗，不再略過。

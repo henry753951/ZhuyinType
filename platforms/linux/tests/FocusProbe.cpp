@@ -53,6 +53,14 @@ int main(int argc, char **argv) {
     other.show();
     window.activateWindow();
     first.setFocus();
+    // Under IBus (ibus.sh) one engine serves every field; under Fcitx 5 each has its own state.
+    const auto activate = [&] {
+        if (qEnvironmentVariableIsSet("ZT_PROBE_IBUS")) {
+            // It fails without setxkbmap, after switching.
+            return run("sh", {"-c", "ibus engine zhuyintype; test \"$(ibus engine)\" = zhuyintype"});
+        }
+        return run("fcitx5-remote", {"-s", "zhuyintype"}) && run("fcitx5-remote", {"-o"});
+    };
     const auto type = [](const QString &text) {
         return run("xdotool", {"type", "--clearmodifiers", "--delay", "50", text});
     };
@@ -69,8 +77,8 @@ int main(int argc, char **argv) {
         switch (phase) {
         case 0:
             if (!run("xdotool", {"windowfocus", "--sync", QString::number(window.winId())}) ||
-                !run("fcitx5-remote", {"-s", "zhuyintype"}) || !run("fcitx5-remote", {"-o"}) || !type("su3cl3")) {
-                report("xdotool or fcitx5-remote"); app.exit(2); return;
+                !activate() || !type("su3cl3")) {
+                report("xdotool, fcitx5-remote or ibus"); app.exit(2); return;
             }
             ++phase;
             break;
@@ -104,7 +112,7 @@ int main(int argc, char **argv) {
                 report("moving to another window"); app.exit(3); return;
             }
             // The host is ready for the next field.
-            if (!run("fcitx5-remote", {"-o"}) || !type("cl3")) { report("xdotool or fcitx5-remote"); app.exit(2); return; }
+            if (!activate() || !type("cl3")) { report("xdotool, fcitx5-remote or ibus"); app.exit(2); return; }
             ++phase;
             break;
         case 5:

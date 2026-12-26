@@ -1,5 +1,5 @@
 #include "Broker.h"
-#include "Keys.h"
+#include "FcitxKey.h"
 #include <chrono>
 #include <future>
 #include <iostream>
@@ -60,6 +60,9 @@ int main() {
         CHECK(!cursorBytes("𠀀好",1));
         CHECK(!cursorBytes("\xff",0));
         CHECK(!cursorBytes("好",2));
+        CHECK(validUtf8("a好𠀀") && !validUtf8("\xC0\x80") && !validUtf8("\xED\xA0\x80") && !validUtf8("\xF4\x90\x80\x80") && !validUtf8("\xE5\xA5"));
+        CHECK(beforeCursor("你好𠀀嗎", 3) == "你好𠀀" && beforeCursor("好", 9) == "好");
+        CHECK(selectionText("𠀀好") == "𠀀好" && selectionText(std::string(40, 'a')).size() == 32);
         // Focus out: what Fcitx or the application already committed is not sent again.
         CHECK(undelivered("你好", "你好").empty());
         CHECK(undelivered("我你好", "你好") == "我");
