@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component>
+  <name>org.freedesktop.IBus.ZhuyinType</name>
+  <description>ZhuyinType 注音輸入法</description>
+  <exec>@ZT_IBUS_ENGINE@ --ibus</exec>
+  <version>@PROJECT_VERSION@</version>
+  <author>ZhuyinType</author>
+  <license>AGPL-3.0-only</license>
+  <homepage>https://github.com/henry753951/ZhuyinType</homepage>
+  <textdomain>zhuyintype</textdomain>
+  <engines>
+    <engine>
+      <name>zhuyintype</name>
+      <language>zh_TW</language>
+      <license>AGPL-3.0-only</license>
+      <author>ZhuyinType</author>
+      <icon>zhuyintype</icon>
+      <layout>default</layout>
+      <longname>ZhuyinType</longname>
+      <description>ZhuyinType 注音輸入法</description>
+      <rank>50</rank>
+      <symbol>注</symbol>
+      <icon_prop_key>InputMode</icon_prop_key>
+      <setup>@ZT_HOST_EXECUTABLE@</setup>
+    </engine>
+  </engines>
+</component>

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs the packages in clean containers and checks them; runs on a Linux machine with docker or podman.
 #
-#   packaging/linux/verify.sh DIST_DIR [image ...]      (default: every image below)
+#   packaging/linux/verify.sh DIST_DIR [image ...]      (default: every image below; `ibus=IMAGE`: with IBus alone)
 #   ZT_VERIFY_FROM=OLD_DIST packaging/linux/verify.sh DIST_DIR [image ...]
 #                                                       the same, upgrading from the packages in OLD_DIST first
 #   packaging/linux/verify.sh DIST_DIR --lint           lintian (Debian 13) and rpmlint (Fedora) only
@@ -35,6 +35,7 @@ mirror='if [ -n "${ZT_DEBIAN_MIRROR:-}" ] && [ -f /etc/apt/sources.list.d/debian
 read -r -d '' files_check <<'SH' || true
 expect() {
     for path in /usr/bin/zhuyintype /usr/lib/zhuyintype/fcitx5-setup "$addon" \
+        /usr/lib/zhuyintype/ibus-setup /usr/lib/zhuyintype/ibus-engine-zhuyintype /usr/share/ibus/component/zhuyintype.xml \
         /usr/share/fcitx5/addon/zhuyintype.conf /usr/share/fcitx5/inputmethod/zhuyintype.conf \
         /usr/share/zhuyintype/data/lexicon.bin /usr/share/zhuyintype/data/channel.bin \
         /usr/share/zhuyintype/data/lm/lm.bin /usr/share/zhuyintype/data/lm_chat/lm.bin \
@@ -45,7 +46,12 @@ expect() {
     done
 }
 libraries() {
-    if ldd /usr/bin/zhuyintype "$addon" | grep 'not found'; then echo "FAIL unresolved libraries"; exit 1; fi
+    # The addon and the IBus engine only where their framework is installed (the package needs one of the two).
+    set -- /usr/bin/zhuyintype
+    if command -v fcitx5 >/dev/null; then set -- "$@" "$addon"; fi
+    if command -v ibus-daemon >/dev/null; then set -- "$@" /usr/lib/zhuyintype/ibus-engine-zhuyintype; fi
+    echo "libraries of $*"
+    if ldd "$@" | grep 'not found'; then echo "FAIL unresolved libraries"; exit 1; fi
 }
 leftovers() {
     left=$(for path in $(cat /tmp/files); do [ -e "$path" ] && [ ! -d "$path" ] && echo "$path"; done; \
@@ -80,6 +86,56 @@ fcitx_setup() {
     "' || { echo "FAIL fcitx5-setup"; exit 1; }
 }
 SH
+
+# With IBus alone (GNOME's framework): installing brings no Fcitx 5, IBus lists the engine, and ibus-setup adds it
+# and keeps the entries that were there.
+read -r -d '' ibus_check <<'SH' || true
+ibus_setup() {
+    if command -v fcitx5 >/dev/null; then echo "FAIL Fcitx 5 was pulled in beside IBus"; exit 1; fi
+    id tester >/dev/null 2>&1 || useradd -m tester
+    cat > /tmp/ibus-setup-check <<'CHECK'
+setup=/usr/lib/zhuyintype/ibus-setup
+if [ -n "$XDG_CURRENT_DESKTOP" ]; then gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'us'), ('xkb', 'tw')]"; fi
+ibus-daemon --panel disable --config disable --cache none >/dev/null 2>&1 &
+for i in $(seq 50); do ibus list-engine >/dev/null 2>&1 && break; sleep 0.2; done
+$setup enable && $setup enable || { echo "FAIL enable"; exit 1; } # Twice: added once.
+$setup status
+$setup status | grep -q sources=added || { echo "FAIL sources"; exit 1; }
+$setup status | grep -q engine=loaded || { echo "FAIL engine"; exit 1; }
+if [ -n "$XDG_CURRENT_DESKTOP" ]; then
+    list=$(gsettings get org.gnome.desktop.input-sources sources)
+    [ "$list" = "[('xkb', 'us'), ('xkb', 'tw'), ('ibus', 'zhuyintype')]" ] || { echo "FAIL list $list"; exit 1; }
+fi
+ibus exit
+CHECK
+    su tester -c "XDG_CURRENT_DESKTOP=$1 dbus-run-session -- sh /tmp/ibus-setup-check" || { echo "FAIL ibus-setup"; exit 1; }
+}
+SH
+
+# Ubuntu's and Fedora's desktops: IBus is there before the package.
+ibus() {
+    local image=$1 setup install
+    echo "== $image with IBus"
+    case "$image" in
+        debian* | ubuntu*)
+            setup="$mirror
+                apt-get update -qq; apt-get install -y -qq --no-install-recommends ibus dbus-daemon dbus-x11 libglib2.0-bin dconf-gsettings-backend gsettings-desktop-schemas >/dev/null 2>&1"
+            install="apt-get install -y -qq --no-install-recommends /dist/$(basename "$deb")" ;;
+        *)
+            setup="dnf install -y -q --setopt=install_weak_deps=False ibus dbus-daemon dconf gsettings-desktop-schemas util-linux >/dev/null 2>&1"
+            install="dnf install -y -q --setopt=install_weak_deps=False /dist/$(basename "$rpm")" ;;
+    esac
+    run -e DEBIAN_FRONTEND=noninteractive "$image" bash -c "set -e
+        $files_check
+        $ibus_check
+        addon=/none
+        $setup
+        $install >/tmp/install.log 2>&1 || { tail -30 /tmp/install.log; echo FAIL install; exit 1; }
+        libraries
+        ibus_setup ubuntu:GNOME
+        ibus_setup
+        echo PASS $image with IBus"
+}
 
 debian() {
     local image=$1
@@ -216,12 +272,23 @@ case "${1:-}" in
     --typing) typing "${2:-${CARGO_TARGET_DIR:-$(dirname "$0")/../../target}/builder-debian13/fcitx5-debug}"; exit ;;
 esac
 images=("$@")
-[[ ${#images[@]} -gt 0 ]] || images=(debian:13 ubuntu:26.04 fedora:latest opensuse/tumbleweed)
-status=0
-for image in "${images[@]}"; do
+[[ ${#images[@]} -gt 0 ]] || images=(debian:13 ubuntu:24.04 ubuntu:26.04 fedora:latest opensuse/tumbleweed ibus=ubuntu:24.04 ibus=ubuntu:26.04 ibus=fedora:latest)
+# Each image is a container of its own: they run at the same time, and their output is printed in order.
+logs=$(mktemp -d)
+trap 'rm -rf "$logs"' EXIT
+pids=()
+for index in "${!images[@]}"; do
+    image=${images[$index]}
     case "$image" in
-        debian* | ubuntu*) debian "$image" || status=1 ;;
-        *) redhat "$image" || status=1 ;;
-    esac
+        ibus=*) ibus "${image#ibus=}" ;;
+        debian* | ubuntu*) debian "$image" ;;
+        *) redhat "$image" ;;
+    esac > "$logs/$index" 2>&1 &
+    pids+=($!)
+done
+status=0
+for index in "${!images[@]}"; do
+    wait "${pids[$index]}" || { status=1; echo "FAIL ${images[$index]}" >> "$logs/$index"; }
+    cat "$logs/$index"
 done
 exit $status

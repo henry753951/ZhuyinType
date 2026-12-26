@@ -51,7 +51,7 @@
 | 平台 | 安裝檔 | 內容 |
 |---|---|---|
 | Windows 10／11 x64 | `ZhuyinType-<版本>-windows-x64-setup.exe`（NSIS） | 一次 UAC；登記 64 與 32 位元的 TSF 文字服務並加入輸入法清單；登入時啟動；開始功能表「ZhuyinType 設定」；從「設定 › 應用程式」解除安裝，個人資料預設保留 |
-| Debian／Ubuntu | `zhuyintype_<版本>_amd64.deb` | `/usr/bin/zhuyintype`、Fcitx5 外掛、引擎資料、登入時啟動；第一次執行時把 ZhuyinType 加入 Fcitx5 的輸入法 |
+| Debian／Ubuntu | `zhuyintype_<版本>_amd64.deb` | `/usr/bin/zhuyintype`、Fcitx5 外掛與 IBus 引擎、引擎資料、登入時啟動；第一次執行時把 ZhuyinType 加入這個工作階段使用的框架（Fcitx5 或 IBus） |
 | Fedora／openSUSE | `zhuyintype-<版本>.x86_64.rpm` | 同上 |
 
 建置都在 GPU 主機上進行（`tools/zt --remote build desktop --package`），Windows 版以 cargo-xwin 交叉編譯、`makensis` 打包。細節見 [Windows 打包](../../platforms/desktop/packaging/windows/README.md) 與 [Linux 打包](../../platforms/desktop/packaging/linux/README.md)。
@@ -75,12 +75,13 @@
 - **清單**：發布時 `release.yml` 寫出 main 上的 `desktop-update.json`：新版本的版本號、說明與各平台安裝檔的網址、大小與 Ed25519 簽章，整份清單本身也簽章。金鑰和 macOS 的 Sparkle 相同，App 內建公鑰（`zt_core::update::PUBLIC_KEY`）。
 - **安裝要系統權限**，所以使用者的 App 只檢查、顯示，閒置時請系統的更新程式執行：
   - Windows：安裝程式建立的「ZhuyinType 更新」服務（`ZhuyinTypeUpdate`，手動啟動，LocalSystem）。安全性描述元讓登入的使用者可以查詢、啟動它，此外不能做任何事。服務先確認安裝資料夾只有系統管理員能修改，自己下載清單與安裝程式、驗證簽章，放在安裝資料夾的 `updates\`，執行前鎖住檔案再驗證一次，以 `/S /UPDATE` 安靜安裝；安裝程式結束 App，裝好後（失敗也一樣）在原本執行它的每個工作階段、以該使用者身分重新啟動它（`--relaunch-sessions`）。不會出現 UAC。
-  - Linux：套件附的 systemd 服務 `zhuyintype-update.service`（root）與 polkit 規則，讓目前在電腦前的使用者不輸入密碼就能啟動它（遠端桌面等規則不適用的情況，自動安裝不會跳出密碼視窗，按「立即安裝」才可能要求密碼，等待輸入密碼時輸入法照常使用）。它驗證後用 apt、dnf 或 zypper 安裝套件；執行中的 App 發現自己的執行檔被換掉，閒置時換成新版本。
+  - Linux：套件附的 systemd 服務 `zhuyintype-update.service`（root）與 polkit 規則，讓目前在電腦前的使用者不輸入密碼就能啟動它（遠端桌面等規則不適用的情況，自動安裝不會跳出密碼視窗，按「立即安裝」才可能要求密碼，等待輸入密碼時輸入法照常使用）。它驗證後用 apt、dnf 或 zypper 安裝套件；執行中的 App 發現自己的執行檔被換掉，閒置時換成新版本。服務失敗時「關於」顯示原因，下一次檢查後再試。
+- 不是由安裝程式或套件安裝的那一份（自行解壓縮）沒有更新程式：照樣每天檢查，有新版本時在「關於」與檢查輸入法標示「有新版本，但無法自動更新」。
 - 更新程式不接受使用者的任何輸入，只安裝用專案金鑰簽章、版本比目前新的發布。
 
 ## 輸入法服務不中斷
 
-提供輸入法的是常駐的 `zhuyintype --background`（登入時啟動），關閉設定視窗或嚮導都不會結束它。已經有一份在執行時，再啟動的 `--background`（例如登入時的自動啟動和 Fcitx 5 的 addon 同時啟動）直接結束，不會開啟設定視窗。設定視窗打不開（例如沒有可用的顯示卡）時只記錄錯誤，服務照常執行。介面執行緒發生無法處理的錯誤時程式會結束，這時先啟動一份新的 `--background --after-crash`，等舊的結束後接手（啟動後一分鐘內的錯誤不重啟，避免一直重來）。
+提供輸入法的是常駐的 `zhuyintype --background`（登入時啟動），關閉設定視窗或嚮導都不會結束它。已經有一份在執行時，再啟動的 `--background`（例如登入時的自動啟動和 Fcitx 5 的 addon 或 IBus 引擎同時啟動）直接結束，不會開啟設定視窗。設定視窗打不開（例如沒有可用的顯示卡）時只記錄錯誤，服務照常執行。介面執行緒發生無法處理的錯誤時程式會結束，這時先啟動一份新的 `--background --after-crash`，等舊的結束後接手（啟動後一分鐘內的錯誤不重啟，避免一直重來）。
 
 ## 候選字的字詞動作
 
@@ -88,7 +89,7 @@
 
 「選取的字加入自訂詞」（「字詞 › 自訂詞」或「快捷鍵 › 字詞」，預設沒有按鍵）：在 App 裡選取 1 到 6 個字再按它的鍵，設定視窗開在「字詞」→「自訂詞」，「加入自訂詞」已填好選取的字與第一個讀音，可以修改；字數或讀音不對時，表單上方直接說明（例如「讀音的音節數要和字數相同（2 個字，1 個音節）」），沒選取時表單是空的並顯示「沒有選取文字」。組字時按這個鍵沒有作用；密碼與私人欄位不讀取選取的文字。
 
-Linux（X11）的選單畫在候選字視窗裡，視窗不取得焦點；Windows 的 TSF DLL 用系統選單，同樣不讓應用程式失去焦點。Wayland 工作階段的清單由 Fcitx 5 顯示，沒有右鍵選單與「復原」，但按鍵照常可用。
+Linux（X11）的選單畫在候選字視窗裡，視窗不取得焦點；Windows 的 TSF DLL 用系統選單，同樣不讓應用程式失去焦點。Wayland 工作階段的清單由 Fcitx 5 或 IBus 顯示，沒有右鍵選單與「復原」，但按鍵照常可用。
 
 ## 捲動
 

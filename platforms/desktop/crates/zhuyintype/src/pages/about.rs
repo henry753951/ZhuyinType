@@ -206,16 +206,28 @@ fn updates_section(cx: &mut Context<AboutPage>) -> impl IntoElement + use<> {
                     ),
             );
         }
-        Some(Found::Unsupported) => {
+        Some(Found::Unsupported { newer }) => {
+            let title = match newer {
+                Some((version, _)) => format!("有新版本 {version}，但這份 ZhuyinType 無法自動更新"),
+                None => "這份 ZhuyinType 無法自動更新".to_owned(),
+            };
             section = section.row(
-                ui::row("row-update-unsupported", "這份 ZhuyinType 無法自動更新")
-                    .subtitle("不是由安裝程式或套件安裝的；請到發行頁面下載"),
+                ui::row("row-update-unsupported", title)
+                    .subtitle("不是由安裝程式或套件安裝的；安裝一次正式的套件，之後就會自動更新")
+                    .trailing(push_button(
+                        "open-releases",
+                        "開啟發行頁面…",
+                        ButtonKind::Normal,
+                        true,
+                        |_, _, cx| cx.open_url(&format!("{REPOSITORY}/releases/latest")),
+                        cx,
+                    )),
             );
         }
         Some(Found::Current) | None => {}
     }
     let subtitle = match (&error, state.found.as_ref()) {
-        (Some(error), _) => format!("無法檢查：{error}"),
+        (Some(error), _) => format!("無法更新：{error}"),
         (None, Some(Found::Current)) => {
             format!("已是最新版本（{VERSION}）{}", last.map(|l| format!("。{l}")).unwrap_or_default())
         }

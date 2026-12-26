@@ -63,7 +63,7 @@
 |---|---|---|
 | macOS | [ZhuyinType-macOS.pkg](https://github.com/henry753951/ZhuyinType/releases/latest/download/ZhuyinType-macOS.pkg) | macOS 14 以後，Apple 晶片 |
 | Windows | [ZhuyinType-Windows-x64-setup.exe](https://github.com/henry753951/ZhuyinType/releases/latest/download/ZhuyinType-Windows-x64-setup.exe) | Windows 10、11（64 位元） |
-| Debian、Ubuntu | [ZhuyinType-Linux-amd64.deb](https://github.com/henry753951/ZhuyinType/releases/latest/download/ZhuyinType-Linux-amd64.deb) | Debian 13、Ubuntu 25.04 以後 |
+| Debian、Ubuntu | [ZhuyinType-Linux-amd64.deb](https://github.com/henry753951/ZhuyinType/releases/latest/download/ZhuyinType-Linux-amd64.deb) | Debian 13、Ubuntu 24.04 以後 |
 | Fedora、openSUSE | [ZhuyinType-Linux-x86_64.rpm](https://github.com/henry753951/ZhuyinType/releases/latest/download/ZhuyinType-Linux-x86_64.rpm) | Fedora 42 以後、openSUSE Tumbleweed |
 
 ## 各系統的支援
@@ -72,11 +72,11 @@
 
 | | macOS | Windows | Linux |
 |---|---|---|---|
-| 輸入法架構 | InputMethodKit | TSF（64 與 32 位元的程式都能用） | Fcitx 5 |
+| 輸入法架構 | InputMethodKit | TSF（64 與 32 位元的程式都能用） | Fcitx 5、IBus |
 | 整句輸入、按錯鍵修正、依前文選字、記住用法 | ✓ | ✓ | ✓ |
 | 神經模型（逐字評分、整句重排） | ✓ | ✓ | ✓ |
 | 設定、設定嚮導、自訂詞 | ✓ | ✓ | ✓ |
-| 候選字視窗 | 原生視窗 | 在打字的程式內繪製，開始功能表搜尋也看得到；遊戲裡看不到注音時改用懸浮打字框 | X11 由 ZhuyinType 繪製；Wayland 由 Fcitx 5 顯示 |
+| 候選字視窗 | 原生視窗 | 在打字的程式內繪製，開始功能表搜尋也看得到；遊戲裡看不到注音時改用懸浮打字框 | X11 由 ZhuyinType 繪製；Wayland 由 Fcitx 5 或 IBus 顯示 |
 | 程式自動更新 | ✓ | ✓ | ✓ |
 | 詞庫與模型 | 可獨立下載與更新 | 隨程式更新 | 隨程式更新 |
 | 安裝檔簽章 | 未公證 | 未簽章 | 未簽章 |
@@ -97,8 +97,8 @@
 
 **Linux**
 
-- x86_64 的 Debian 13、Ubuntu 25.04、Fedora 42、openSUSE Tumbleweed 或更新版本。
-- Fcitx 5（5.1.9 以後）作為輸入法框架，套件會自動安裝。Ubuntu 與 Fedora 的 GNOME 預設使用 IBus，需要先切換到 Fcitx 5（見[安裝](#linux)）。
+- x86_64 的 Debian 13、Ubuntu 24.04、Fedora 42、openSUSE Tumbleweed 或更新版本。
+- 輸入法框架：IBus（1.5.29 以後，Ubuntu 與 Fedora 的 GNOME 內建）或 Fcitx 5（5.1.7 以後）。兩個都沒有時，套件會安裝 Fcitx 5。
 - 支援 Vulkan 的顯示卡驅動程式（Mesa 即可）。
 - 約 300 MB 的磁碟空間。
 
@@ -138,11 +138,12 @@ sudo dnf install ./ZhuyinType-Linux-x86_64.rpm       # Fedora
 sudo zypper install ./ZhuyinType-Linux-x86_64.rpm    # openSUSE
 ```
 
-在檔案管理員中按兩下套件檔，也能以軟體中心安裝。相依套件（Fcitx 5、字型、繪圖函式庫）會一併安裝。安裝後：
+在檔案管理員中按兩下套件檔，也能以軟體中心安裝。相依套件（字型、繪圖函式庫）會一併安裝。安裝後：
 
-1. 目前的輸入法框架不是 Fcitx 5 時（例如 GNOME 預設的 IBus），在「ZhuyinType 設定」頁面上方按「改用 Fcitx 5」，或執行 `/usr/lib/zhuyintype/fcitx5-setup framework`，把它設為 Fcitx 5。
-2. 登出再登入一次。登入時輸入法服務會在背景啟動，並把 ZhuyinType 加入 Fcitx 5 的輸入方式，原有的輸入方式不變。
-3. 以 Fcitx 5 的切換鍵（預設 Ctrl＋空白鍵）切換到 ZhuyinType。從應用程式選單開啟「ZhuyinType 設定」，設定嚮導會帶你選好打法並試打。
+1. 登出再登入一次。登入時輸入法服務會在背景啟動，並把 ZhuyinType 加入目前輸入法框架（IBus 或 Fcitx 5）的清單，原有的輸入方式不變。
+2. 切換到 ZhuyinType：GNOME 按 Super＋空白鍵，Fcitx 5 預設按 Ctrl＋空白鍵。從應用程式選單開啟「ZhuyinType 設定」，設定嚮導會帶你選好打法並試打。
+
+想從 IBus 換成 Fcitx 5 時，安裝 `fcitx5` 後執行 `/usr/lib/zhuyintype/fcitx5-setup framework`，再登出、登入一次。
 
 ## 更新
 
@@ -150,7 +151,7 @@ sudo zypper install ./ZhuyinType-Linux-x86_64.rpm    # openSUSE
 
 - **macOS**：組字結束後換成新版。在「設定 → 關於 → 詞庫與模型」可另外檢查、下載或移除資源。
 - **Windows**：由安裝時建立的「ZhuyinType 更新」服務安靜安裝，不會跳出 UAC 視窗。正在使用輸入法的程式重新開啟後換成新版，不需要重新開機。
-- **Linux**：由套件附的系統服務交給 apt、dnf 或 zypper 安裝，不需要輸入密碼。也可以照常用套件管理員或下載新版套件安裝。
+- **Linux**：由套件附的系統服務交給 apt、dnf 或 zypper 安裝，不需要輸入密碼。也可以照常用套件管理員或下載新版套件安裝。自行解壓縮、沒有用套件安裝的 ZhuyinType 不會自動更新，請改裝一次套件。
 
 0.6.0 之前的 Windows 與 Linux 開發版沒有自動更新，請手動安裝一次。
 
@@ -192,7 +193,7 @@ sudo dnf remove zhuyintype      # Fedora
 sudo zypper remove zhuyintype   # openSUSE
 ```
 
-移除後在 Fcitx 5 設定中刪除 ZhuyinType 輸入方式。個人資料：`~/.config/zhuyintype`（設定）與 `~/.local/share/zhuyintype`（自訂詞、學習記錄、使用統計）。
+移除後在 Fcitx 5 或 GNOME「鍵盤」設定中刪除 ZhuyinType 輸入方式。個人資料：`~/.config/zhuyintype`（設定）與 `~/.local/share/zhuyintype`（自訂詞、學習記錄、使用統計）。
 
 ## 基本按鍵
 
@@ -360,7 +361,7 @@ tools/zt check engine    # 引擎的測試（cargo test --release）
 | `engine/` | 所有平台共用的輸入法引擎（Rust）：組字、按鍵解碼、容錯、語言模型、神經模型、C 介面、`zhuyin-cli` |
 | `platforms/desktop/` | Windows 與 Linux 共用的 GPUI 程式（Rust）：設定視窗、候選字視窗、設定嚮導、輸入法服務、Windows 的 TSF 文字服務，以及安裝檔的打包 |
 | `platforms/macos/` | macOS 輸入法（InputMethodKit）與建置、發布腳本 |
-| `platforms/linux/` | Linux 輸入法（Fcitx 5 附加元件）與測試 |
+| `platforms/linux/` | Linux 輸入法（Fcitx 5 附加元件與 IBus 引擎）與測試 |
 | `ml/` | 研發：資料、訓練、評測與 `zt` 指令（Python，見 [ml/README.md](ml/README.md)） |
 | `resources/` | 資料與模型的固定版本、來源與授權、二進位格式 |
 | `tools/` | `zt` 啟動器，說明見 [tools/README.md](tools/README.md) |

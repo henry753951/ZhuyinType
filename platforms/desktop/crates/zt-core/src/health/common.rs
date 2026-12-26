@@ -80,8 +80,8 @@ pub enum UpdateFacts {
     ChecksOff,
     Current,
     Newer(String),
-    /// Not installed by the installer or a package.
-    Unsupported,
+    /// Not installed by the installer or a package; the newer version there is, if any.
+    Unsupported(Option<String>),
     /// The last check failed.
     Failed(String),
     /// Checked at this time (「2026-11-18 13:00」), by the copy that serves; its result is not known here
@@ -242,7 +242,8 @@ pub fn update_check(version: &str, facts: &UpdateFacts) -> Check {
         UpdateFacts::ChecksOff => "自動檢查已關閉".to_owned(),
         UpdateFacts::Current => "已是最新版本".to_owned(),
         UpdateFacts::Newer(next) => format!("有新版本 {next}"),
-        UpdateFacts::Unsupported => "無法自動更新".to_owned(),
+        UpdateFacts::Unsupported(None) => "無法自動更新".to_owned(),
+        UpdateFacts::Unsupported(Some(next)) => format!("有新版本 {next}，但無法自動更新"),
         UpdateFacts::Failed(error) => format!("無法檢查：{error}"),
     };
     update_verdict(version, facts).with_detail("目前的版本", version).with_detail("上次檢查的結果", found)
@@ -259,7 +260,13 @@ fn update_verdict(version: &str, facts: &UpdateFacts) -> Check {
         ),
         UpdateFacts::Failed(error) => Check::new("update", Status::Info, title, format!("無法檢查更新：{error}。")),
         UpdateFacts::ChecksOff => Check::new("update", Status::Info, title, "自動檢查更新已關閉。"),
-        UpdateFacts::Unsupported => {
+        UpdateFacts::Unsupported(Some(next)) => Check::new(
+            "update",
+            Status::Warning,
+            format!("有新版本 {next}，但無法自動更新"),
+            format!("目前是 {version}，不是由安裝程式或套件安裝的。安裝一次正式的套件，之後就會自動更新。"),
+        ),
+        UpdateFacts::Unsupported(None) => {
             Check::new("update", Status::Info, title, "這份 ZhuyinType 不是由安裝程式或套件安裝的，無法自動更新。")
         }
         UpdateFacts::Current => Check::ok("update", title, "已是最新版本。"),
@@ -387,6 +394,9 @@ mod tests {
         assert_eq!(update_check("0.6.1", &UpdateFacts::Current).title, "版本 0.6.1");
         assert_eq!(update_check("0.6.1", &UpdateFacts::Failed("逾時".into())).status, Status::Info);
         assert_eq!(update_check("0.6.1", &UpdateFacts::Unknown).status, Status::Ok);
+        assert_eq!(update_check("0.6.1", &UpdateFacts::Unsupported(None)).status, Status::Info);
+        // Nothing updates such a copy: it must not stay old unnoticed.
+        assert_eq!(update_check("0.6.1", &UpdateFacts::Unsupported(Some("0.6.2".into()))).status, Status::Warning);
         let earlier = update_check("0.6.1", &UpdateFacts::Earlier("2026-11-18 13:00".into()));
         assert_eq!((earlier.status, earlier.detail.as_str()), (Status::Ok, "上次檢查更新：2026-11-18 13:00。"));
     }

@@ -1,15 +1,31 @@
 #pragma once
-#include <fcitx-utils/key.h>
+#include <nlohmann/json.hpp>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+// What the Fcitx 5 addon and the IBus engine share; neither framework is included here.
 namespace zhuyintype {
 struct BrokerKey { int key; int modifiers; int shiftSide; };
-std::optional<BrokerKey> translateKey(fcitx::Key key);
-// Broker offsets are UTF-16 units; Fcitx Text cursors are UTF-8 byte offsets.
+// An X keysym and the Qt modifier flags held with it (IPC.md `key`); the numeric keypad's flag is added here.
+std::optional<BrokerKey> translateKey(uint32_t sym, int modifiers);
+bool validUtf8(std::string_view text);
+// 前文 (IPC.md): up to 255 characters of `text` before `cursor` (counted in characters).
+std::string beforeCursor(std::string_view text, size_t cursor);
+// 選取的字加入自訂詞 (IPC `selection`): `text` cut at 32 UTF-16 units.
+std::string selectionText(std::string_view text);
+// Fields of the host's replies; left out by older hosts, ignored when malformed.
+std::vector<std::pair<size_t, size_t>> ranges(const nlohmann::json &response, const char *key);
+std::optional<size_t> index(const nlohmann::json &response, const char *key);
+std::string text(const nlohmann::json &object, const char *key);
+size_t number(const nlohmann::json &object, const char *key);
+bool flag(const nlohmann::json &object, const char *key, bool fallback);
+// The composition a reply shows, with its cursor and marks: a `poll` that brings the same one redraws nothing.
+std::string composition(const nlohmann::json &response);
+// Broker offsets are UTF-16 units; the result is a UTF-8 byte offset.
 std::optional<int> cursorBytes(std::string_view text, size_t utf16Offset);
 // How the composition is marked (IPC.md): every word underlined, the word the candidate list replaces (`focus`)
 // highlighted, the word ↓ would change (`target`) in bold; `corrected`: shown through an automatic correction

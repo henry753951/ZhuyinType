@@ -2,27 +2,44 @@ cmake_minimum_required(VERSION 3.24)
 # One version for the app and the addon: the desktop workspace's.
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../desktop/Cargo.toml" zt_version_line REGEX "^version = \"[0-9.]+\"$")
 string(REGEX REPLACE "^version = \"([0-9.]+)\"$" "\\1" zt_version "${zt_version_line}")
-project(ZhuyinTypeFcitx5 VERSION ${zt_version} LANGUAGES CXX)
+project(ZhuyinTypeLinux VERSION ${zt_version} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 include(GNUInstallDirs)
-find_package(Fcitx5Core 5.1.9 REQUIRED)
+find_package(Fcitx5Core 5.1.7 REQUIRED)
 find_package(nlohmann_json 3.11 REQUIRED)
 
 # The host the addon starts when nothing serves the broker endpoint (the packages install it in /usr/bin).
 set(ZT_HOST_EXECUTABLE "${CMAKE_INSTALL_FULL_BINDIR}/zhuyintype" CACHE FILEPATH "Installed ZhuyinType host")
 
-add_library(zhuyintype-fcitx-core STATIC src/Keys.cpp src/Broker.cpp src/ZhuyinType.cpp)
-target_include_directories(zhuyintype-fcitx-core PUBLIC src)
-target_link_libraries(zhuyintype-fcitx-core PUBLIC Fcitx5::Core nlohmann_json::nlohmann_json)
-target_compile_definitions(zhuyintype-fcitx-core PRIVATE ZT_HOST_EXECUTABLE="${ZT_HOST_EXECUTABLE}")
+# Keys and the broker, shared by the Fcitx 5 addon and the IBus engine: neither framework is linked here.
+add_library(zhuyintype-common STATIC src/Keys.cpp src/Broker.cpp)
+target_include_directories(zhuyintype-common PUBLIC src)
+target_link_libraries(zhuyintype-common PUBLIC nlohmann_json::nlohmann_json)
+target_compile_definitions(zhuyintype-common PRIVATE ZT_HOST_EXECUTABLE="${ZT_HOST_EXECUTABLE}")
+target_compile_options(zhuyintype-common PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+add_library(zhuyintype-fcitx-core STATIC src/ZhuyinType.cpp)
+target_link_libraries(zhuyintype-fcitx-core PUBLIC zhuyintype-common Fcitx5::Core)
 target_compile_options(zhuyintype-fcitx-core PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 add_library(zhuyintype MODULE src/Factory.cpp)
 target_link_libraries(zhuyintype PRIVATE zhuyintype-fcitx-core)
 configure_file(data/zhuyintype-addon.conf.in zhuyintype-addon.conf @ONLY)
+
+# The IBus engine, a program IBus starts (GNOME's framework, the default on Ubuntu and Fedora).
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(ZT_IBUS REQUIRED IMPORTED_TARGET ibus-1.0>=1.5.29)
+set(ZT_IBUS_ENGINE "${CMAKE_INSTALL_PREFIX}/lib/zhuyintype/ibus-engine-zhuyintype" CACHE FILEPATH "Installed IBus engine")
+add_executable(ibus-engine-zhuyintype ibus/Engine.cpp)
+target_link_libraries(ibus-engine-zhuyintype PRIVATE zhuyintype-common PkgConfig::ZT_IBUS)
+target_compile_options(ibus-engine-zhuyintype PRIVATE -Wall -Wextra -Werror)
+configure_file(data/zhuyintype-ibus.xml.in zhuyintype-ibus.xml @ONLY)
+install(TARGETS ibus-engine-zhuyintype RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}/lib/zhuyintype")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/zhuyintype-ibus.xml" DESTINATION "${CMAKE_INSTALL_DATADIR}/ibus/component"
+    RENAME zhuyintype.xml)
 
 # The addon directory comes from the Fcitx SDK (Debian/Ubuntu: /usr/lib/x86_64-linux-gnu/fcitx5, Fedora/openSUSE:
 # /usr/lib64/fcitx5).  The packages (platforms/desktop/packaging/linux) place the same files.
@@ -107,10 +124,7 @@ if(BUILD_TESTING)
         endif()
     endif()
     # The same in a GTK 3 application (Fcitx's GTK module).
-    find_package(PkgConfig QUIET)
-    if(PkgConfig_FOUND)
-        pkg_check_modules(ZT_GTK3 QUIET IMPORTED_TARGET gtk+-3.0)
-    endif()
+    pkg_check_modules(ZT_GTK3 QUIET IMPORTED_TARGET gtk+-3.0)
     if(ZT_GTK3_FOUND AND ZT_XVFB_RUN AND ZT_XDOTOOL AND ZT_DBUS_RUN_SESSION)
         add_executable(fcitx-gtk-focus-probe tests/GtkFocusProbe.cpp)
         target_link_libraries(fcitx-gtk-focus-probe PRIVATE PkgConfig::ZT_GTK3)
@@ -118,5 +132,24 @@ if(BUILD_TESTING)
         add_test(NAME fcitx-gtk-focus-change COMMAND bash
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/delivery.sh" "${CMAKE_CURRENT_BINARY_DIR}" "${ZT_IME_HOST}")
         set_tests_properties(fcitx-gtk-focus-change PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 ENVIRONMENT "ZT_DELIVERY_GTK=1")
+    endif()
+    # The same applications through IBus and the IBus engine.  `panel`: IBus shows the list, as on Wayland.
+    find_program(ZT_IBUS_DAEMON ibus-daemon)
+    if(ZT_IBUS_DAEMON AND ZT_XVFB_RUN AND ZT_XDOTOOL AND ZT_DBUS_RUN_SESSION)
+        add_executable(ibus-panel-probe tests/IbusPanelProbe.cpp)
+        target_link_libraries(ibus-panel-probe PRIVATE PkgConfig::ZT_IBUS)
+        target_compile_options(ibus-panel-probe PRIVATE -Wall -Wextra -Werror)
+        set(zt_ibus_tests panel)
+        if(TARGET fcitx-delivery-probe AND TARGET fcitx-focus-probe)
+            list(APPEND zt_ibus_tests delivery focus)
+        endif()
+        if(TARGET fcitx-gtk-focus-probe)
+            list(APPEND zt_ibus_tests gtk)
+        endif()
+        foreach(name IN LISTS zt_ibus_tests)
+            add_test(NAME ibus-${name} COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/ibus.sh"
+                "${CMAKE_CURRENT_BINARY_DIR}" "${ZT_IME_HOST}" ${name})
+            set_tests_properties(ibus-${name} PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+        endforeach()
     endif()
 endif()

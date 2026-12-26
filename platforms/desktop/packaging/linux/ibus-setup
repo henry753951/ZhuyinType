@@ -1,0 +1,90 @@
+#!/bin/bash
+# Adds ZhuyinType to the current user's IBus input methods.  Installed as /usr/lib/zhuyintype/ibus-setup and run by the
+# app as the signed-in user (never by the package scripts, never as root):
+#
+#   ibus-setup status    key=value lines: ibus, running, engine, sources
+#   ibus-setup enable    put zhuyintype last in the user's list (keeps every existing entry)
+#
+# GNOME keeps the list in org.gnome.desktop.input-sources; elsewhere IBus's own preload-engines is used.
+# Exit status: 0 done (or nothing to do), 1 failed, 2 usage, 3 not possible here (the reason is on stderr).
+set -euo pipefail
+
+im=zhuyintype
+say() { printf 'ibus-setup：%s\n' "$*" >&2; }
+[[ $(id -u) != 0 ]] || { say '請以一般使用者執行，不要用 root。'; exit 3; }
+
+has() { command -v "$1" >/dev/null 2>&1; }
+# This user's ibus-daemon runs.
+running() {
+    local process
+    for process in /proc/[0-9]*; do
+        [[ -O $process && $(cat "$process/comm" 2>/dev/null) == ibus-daemon ]] && return 0
+    done
+    return 1
+}
+# The running IBus knows the engine (one started before the package was installed does not).
+loaded() { timeout 5 ibus list-engine 2>/dev/null | grep -Eq "^ *$im( |\$)"; }
+
+gnome() {
+    [[ ${XDG_CURRENT_DESKTOP:-} =~ GNOME|Unity|Budgie ]] && gsettings list-keys org.gnome.desktop.input-sources >/dev/null 2>&1
+}
+if gnome; then schema=org.gnome.desktop.input-sources key=sources entry="('ibus', '$im')"
+else schema=org.freedesktop.ibus.general key=preload-engines entry="'$im'"; fi
+list() { gsettings get "$schema" "$key" 2>/dev/null; }
+added() { list | grep -q "'$im'"; }
+
+status() {
+    if has ibus && has ibus-daemon; then echo ibus=installed; else echo ibus=missing; fi
+    if running; then
+        echo running=yes
+        if loaded; then echo engine=loaded; else echo engine=not-loaded; fi
+    else
+        echo running=no
+        echo engine=unknown
+    fi
+    if added; then echo sources=added; else echo sources=absent; fi
+}
+
+# The user's keyboard layouts, for a GNOME list that is still empty (GNOME then uses the system's layout, which must
+# not disappear from the list when ZhuyinType is added).
+layouts() {
+    local value=
+    has localectl && value=$(localectl status 2>/dev/null | sed -n 's/^ *X11 Layout: *//p' | cut -d, -f1)
+    echo "('xkb', '${value:-us}')"
+}
+
+enable() {
+    has ibus || { say '找不到 IBus；請先安裝 ibus 套件。'; exit 3; }
+    has gsettings || { say '找不到 gsettings（Debian／Ubuntu 的 libglib2.0-bin 套件），無法修改輸入法清單。'; exit 3; }
+    if running && ! loaded; then
+        # IBus reads its engines when it starts.
+        timeout 20 ibus write-cache >/dev/null 2>&1 || true
+        timeout 20 ibus restart >/dev/null 2>&1 || true
+        local _
+        for _ in $(seq 50); do
+            loaded && break
+            sleep 0.2
+        done
+    fi
+    if ! added; then
+        local current
+        current=$(list) || { say '讀不到輸入法清單。'; exit 1; }
+        case "$current" in
+            '@a(ss) []' | '@as []' | '[]')
+                if [[ $key == sources ]]; then current="[$(layouts), $entry]"; else current="[$entry]"; fi ;;
+            *']') current="${current%]}, $entry]" ;;
+            *) say "看不懂輸入法清單：$current"; exit 1 ;;
+        esac
+        gsettings set "$schema" "$key" "$current" || { say '無法修改輸入法清單。'; exit 1; }
+    fi
+    if running && ! loaded; then
+        say 'IBus 還沒有載入 ZhuyinType；登出再登入一次後就能使用。'
+        exit 1
+    fi
+}
+
+case "${1:-}" in
+    status) status ;;
+    enable) enable ;;
+    *) say '用法：ibus-setup status|enable'; exit 2 ;;
+esac

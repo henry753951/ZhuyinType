@@ -1,6 +1,5 @@
 #include "ZhuyinType.h"
-#include "Keys.h"
-#include <fcitx-utils/utf8.h>
+#include "FcitxKey.h"
 #include <fcitx/candidatelist.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/inputcontextmanager.h>
@@ -34,16 +33,7 @@ void addContext(fcitx::InputContext &ic, nlohmann::json &fields) {
     if (!ic.capabilityFlags().test(fcitx::CapabilityFlag::SurroundingText)) return;
     const auto &surrounding = ic.surroundingText();
     if (!surrounding.isValid()) return;
-    const std::string &text = surrounding.text();
-    // The cursor counts characters; walk the UTF-8 to its byte offset.
-    size_t offset = 0;
-    for (unsigned int characters = 0; offset < text.size() && characters < surrounding.cursor(); ++characters) {
-        ++offset;
-        while (offset < text.size() && (static_cast<unsigned char>(text[offset]) & 0xC0) == 0x80) ++offset;
-    }
-    size_t start = offset > 765 ? offset - 765 : 0;
-    while (start < offset && (static_cast<unsigned char>(text[start]) & 0xC0) == 0x80) ++start;
-    fields["before"] = text.substr(start, offset - start);
+    fields["before"] = beforeCursor(surrounding.text(), surrounding.cursor());
 }
 // 選取的字加入自訂詞 (IPC `selection`): the field's selected text, at most 32 UTF-16 units; empty when nothing is
 // selected or the field does not report it.  Never asked for a protected or private field.
@@ -51,35 +41,7 @@ std::string selectedText(fcitx::InputContext &ic) {
     if (!ic.capabilityFlags().test(fcitx::CapabilityFlag::SurroundingText)) return {};
     const auto &surrounding = ic.surroundingText();
     if (!surrounding.isValid()) return {};
-    const std::string text = surrounding.selectedText();
-    size_t offset = 0, units = 0;
-    while (offset < text.size()) {
-        const auto lead = static_cast<unsigned char>(text[offset]);
-        const size_t length = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
-        const size_t needed = length == 4 ? 2 : 1;
-        if (units + needed > 32 || offset + length > text.size()) break;
-        units += needed;
-        offset += length;
-    }
-    return text.substr(0, offset);
-}
-// UTF-16 ranges of the composition (IPC.md): its words (`clauses`), the words shown through an automatic correction
-// (`corrections`).  Left out by older hosts, ignored when malformed.
-std::vector<std::pair<size_t, size_t>> ranges(const nlohmann::json &response, const char *key) {
-    std::vector<std::pair<size_t, size_t>> result;
-    const auto it = response.find(key);
-    if (it == response.end() || !it->is_array()) return result;
-    for (const auto &clause : *it) {
-        if (!clause.is_array() || clause.size() != 2 || !clause[0].is_number_unsigned() ||
-            !clause[1].is_number_unsigned()) return {};
-        result.emplace_back(clause[0].get<size_t>(), clause[1].get<size_t>());
-    }
-    return result;
-}
-std::optional<size_t> index(const nlohmann::json &response, const char *key) {
-    const auto it = response.find(key);
-    if (it == response.end() || !it->is_number_unsigned()) return std::nullopt;
-    return it->get<size_t>();
+    return selectionText(surrounding.selectedText());
 }
 // Fcitx draws the candidate list (IPC `panel: true`) where the app's own window cannot follow the caret: in a Wayland
 // session no client may place its own windows (the app's window would be an ordinary window wherever the compositor
@@ -89,15 +51,6 @@ bool fcitxDrawsPanel(fcitx::InputContext &ic) {
     if (ic.display().starts_with("wayland")) return true;
     const char *wayland = std::getenv("WAYLAND_DISPLAY");
     return wayland && *wayland;
-}
-std::string text(const nlohmann::json &object, const char *key) {
-    const auto it = object.find(key);
-    return it != object.end() && it->is_string() && fcitx::utf8::validate(it->get_ref<const std::string &>())
-        ? it->get<std::string>() : std::string();
-}
-size_t number(const nlohmann::json &object, const char *key) {
-    const auto it = object.find(key);
-    return it != object.end() && it->is_number_unsigned() ? it->get<size_t>() : 0;
 }
 class PanelWord final : public fcitx::CandidateWord {
 public:
@@ -140,6 +93,7 @@ private:
 struct ZhuyinType::State final : fcitx::InputContextProperty {
     std::string context;
     std::string preedit;
+    std::string shown; // composition() of the last reply drawn
     bool secure = false;
     bool capsSynced = false;
     bool inlinePreedit = true;
@@ -220,6 +174,7 @@ ZhuyinType::ZhuyinType(fcitx::Instance &instance)
 }
 ZhuyinType::~ZhuyinType() = default;
 void ZhuyinType::clear(fcitx::InputContext &ic) {
+    ic.propertyFor(&factory_)->shown.clear();
     ic.inputPanel().reset();
     ic.updatePreedit();
     ic.updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
@@ -249,13 +204,9 @@ bool ZhuyinType::exchange(fcitx::InputContext &ic, State &state, const char *op,
         timer_->setEnabled(false);
     }
     // Older hosts leave the 快速設定 fields out.
-    const auto flag = [&](const char *key, bool fallback) {
-        const auto it = response->find(key);
-        return it != response->end() && it->is_boolean() ? it->get<bool>() : fallback;
-    };
     const bool english = (*response)["english"].get<bool>();
-    const bool simplified = flag("simplified", false), paused = flag("learningPaused", false);
-    const bool fullWidth = flag("fullWidth", state.fullWidth);
+    const bool simplified = flag(*response, "simplified", false), paused = flag(*response, "learningPaused", false);
+    const bool fullWidth = flag(*response, "fullWidth", state.fullWidth);
     if (english != state.english || simplified != state.simplified || paused != state.learningPaused ||
         fullWidth != state.fullWidth) {
         state.english = english;
@@ -272,6 +223,11 @@ bool ZhuyinType::exchange(fcitx::InputContext &ic, State &state, const char *op,
         // The 中/英 badge (「中英提示」).
         if (const auto toast = text(*response, "toast"); !toast.empty()) instance_.showCustomInputMethodInformation(&ic, toast);
     }
+    // Between keys most polls change nothing: the program is not made to redraw 50 times a second.
+    auto composed = composition(*response);
+    if (std::string_view(op) == "poll" && composed == state.shown && (*response)["commit"].get_ref<const std::string &>().empty())
+        return (*response)["handled"].get<bool>();
+    state.shown = std::move(composed);
     const auto &preedit = (*response)["preedit"].get_ref<const std::string &>();
     state.preedit = preedit;
     if (const auto commit = undelivered((*response)["commit"].get_ref<const std::string &>(), delivered); !commit.empty())

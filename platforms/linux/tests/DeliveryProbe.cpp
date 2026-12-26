@@ -47,6 +47,15 @@ int main(int argc, char **argv) {
     field.setFocus();
     QByteArray output;
     const auto run = [&output](const QString &program, const QStringList &args) { return runCommand(program, args, output); };
+    const bool ibus = qEnvironmentVariableIsSet("ZT_PROBE_IBUS");
+    // Under IBus (ibus.sh) one engine serves every field; under Fcitx 5 each has its own state.
+    const auto activate = [&] {
+        if (ibus) {
+            run("ibus", {"engine", "zhuyintype"}); // Fails without setxkbmap, after switching.
+            return run("ibus", {"engine"}) && output.trimmed() == "zhuyintype";
+        }
+        return run("fcitx5-remote", {"-s", "zhuyintype"}) && run("fcitx5-remote", {"-o"});
+    };
     const auto type = [&](const QString &text) { return run("xdotool", {"type", "--clearmodifiers", "--delay", "50", text}); };
     const auto key = [&](const QString &name) { return run("xdotool", {"key", "--clearmodifiers", name}); };
     int phase = 0, commitsBeforePassword = 0;
@@ -113,7 +122,7 @@ int main(int argc, char **argv) {
         return false;
     };
     const auto commandFailed = [&] {
-        std::cerr << "FAIL xdotool or fcitx5-remote failed at phase " << phase << ": " << output.toStdString() << '\n';
+        std::cerr << "FAIL xdotool, fcitx5-remote or ibus failed at phase " << phase << ": " << output.toStdString() << '\n';
         app.exit(2);
     };
     const auto unexpected = [&] {
@@ -128,7 +137,7 @@ int main(int argc, char **argv) {
         switch (phase) {
         case 0:
             if (!run("xdotool", {"windowfocus", "--sync", QString::number(field.winId())}) ||
-                !run("fcitx5-remote", {"-s", "zhuyintype"}) || !run("fcitx5-remote", {"-o"})) { commandFailed(); return; }
+                !activate()) { commandFailed(); return; }
             ++phase;
             break;
         case 1: if (!type("su3cl3")) { commandFailed(); return; } ++phase; break;
@@ -173,10 +182,22 @@ int main(int argc, char **argv) {
         case 6:
             // The previous candidate pick may change the learned default.
             if (field.composition.isEmpty()) return;
+            // Qt tells IBus what a field is when it gets the focus: leave it (which puts the composition into it) and
+            // come back to a password field.
+            if (ibus) { field.clearFocus(); phase = 60; break; }
             commitsBeforePassword = field.commits;
             field.setInputMethodHints(Qt::ImhHiddenText | Qt::ImhSensitiveData | Qt::ImhNoPredictiveText);
             field.setEchoMode(QLineEdit::Password);
             ++phase;
+            break;
+        case 60:
+            if (field.text().isEmpty() || !field.composition.isEmpty()) return;
+            field.clear();
+            commitsBeforePassword = field.commits;
+            field.setInputMethodHints(Qt::ImhHiddenText | Qt::ImhSensitiveData | Qt::ImhNoPredictiveText);
+            field.setEchoMode(QLineEdit::Password);
+            field.setFocus();
+            phase = 7;
             break;
         case 7:
             if (field.commits != commitsBeforePassword) { std::cerr << "FAIL secure transition committed stale text\n"; app.exit(3); return; }
@@ -194,8 +215,10 @@ int main(int argc, char **argv) {
                 return;
             }
             field.clear();
+            if (ibus) field.clearFocus();
             field.setEchoMode(QLineEdit::Normal);
             field.setInputMethodHints(Qt::ImhNone);
+            if (ibus) field.setFocus();
             ++phase;
             break;
         case 9:

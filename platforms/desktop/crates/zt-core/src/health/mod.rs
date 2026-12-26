@@ -72,6 +72,8 @@ pub enum Fix {
     UseFcitx,
     /// Linux: add ZhuyinType to this user's Fcitx 5 input methods (`fcitx5-setup enable`).
     AddToFcitx,
+    /// Linux: add ZhuyinType to this user's IBus input methods (`ibus-setup enable`).
+    AddToIbus,
     /// Open a system settings page (`ms-settings:` on Windows) or a web page.
     Open { label: &'static str, url: String },
     /// Show a file in the file manager.
@@ -86,6 +88,7 @@ impl Fix {
             Fix::AddToInputList => "加入輸入法清單",
             Fix::UseFcitx => "改用 Fcitx 5",
             Fix::AddToFcitx => "加入 Fcitx 5",
+            Fix::AddToIbus => "加入 IBus",
             Fix::Open { label, .. } => label,
             Fix::Reveal(_) => {
                 if cfg!(windows) {
@@ -162,7 +165,7 @@ pub struct Inputs {
     /// The broker's endpoint, when the service runs.
     pub endpoint: Option<String>,
     pub updates: common::UpdateFacts,
-    /// Linux: the package's `fcitx5-setup`.
+    /// Linux: the package's `fcitx5-setup` (`ibus-setup` lies beside it).
     pub fcitx_helper: Option<PathBuf>,
     /// The rest of what the app knows, for the report's other sections.
     pub about: details::AppFacts,

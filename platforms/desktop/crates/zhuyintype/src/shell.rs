@@ -235,7 +235,7 @@ impl Render for SettingsWindow {
                         .child(SharedString::from(format!("輸入法服務沒有啟動，打字時不會使用 ZhuyinType：{error}"))),
                 )
             })
-            // Linux: Fcitx 5 is not this session's input method framework (IBus on GNOME).
+            // Linux: neither Fcitx 5 nor IBus brings the typing to ZhuyinType.
             .when_some(framework_notice(cx), |this, notice| this.child(notice))
             .child(self.page_header(cx))
             .child(view);

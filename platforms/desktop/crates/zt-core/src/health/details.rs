@@ -286,7 +286,7 @@ pub fn update_section(updates: &UpdateFacts, about: &AppFacts) -> Section {
         UpdateFacts::ChecksOff => "自動檢查已關閉".to_owned(),
         UpdateFacts::Current => "已是最新版本".to_owned(),
         UpdateFacts::Newer(version) => format!("有新版本 {version}"),
-        UpdateFacts::Unsupported => "不是由安裝程式或套件安裝，無法自動更新".to_owned(),
+        UpdateFacts::Unsupported(_) => "不是由安裝程式或套件安裝，無法自動更新".to_owned(),
         UpdateFacts::Failed(error) => format!("無法檢查：{error}"),
     };
     Section::new(

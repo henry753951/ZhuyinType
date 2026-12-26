@@ -4,11 +4,11 @@
 #
 #   scripts/build.sh [linux|windows|all] [--release] [--package] [--native] [--test]
 #
-#   linux       cargo build of the app (`zhuyintype`) and the CMake build of the Fcitx 5 addon (platforms/linux)
+#   linux       cargo build of the app (`zhuyintype`) and the CMake build of the Fcitx 5 addon and IBus engine (platforms/linux)
 #   --release   optimised build (default: debug)
 #   --package   dist/desktop/zhuyintype_<version>_amd64.deb and zhuyintype-<version>.x86_64.rpm (implies --release).
 #               Compiled in the Debian 13 builder image (packaging/linux/Dockerfile, docker or podman), so the
-#               packages install on Debian 13, Ubuntu 25.04, Fedora 42 and newer.  Engine data is fetched and
+#               packages install on Debian 13, Ubuntu 24.04, Fedora 42 and newer.  Engine data is fetched and
 #               compiled first when it is missing.
 #   --test      also run `cargo test` and the addon's tests against the real host (`tools/zt check desktop`), in the
 #               tester image: Fcitx 5, Qt 6 and Xvfb for the application tests (ZT_REQUIRE_HOST=1: none is skipped)
@@ -79,6 +79,7 @@ compile_linux() {
     if [[ $package == 1 ]] && command -v dpkg-buildflags >/dev/null; then
         flags=(-DCMAKE_CXX_FLAGS="$(DEB_BUILD_MAINT_OPTIONS=hardening=+all dpkg-buildflags --get CPPFLAGS) \
 $(DEB_BUILD_MAINT_OPTIONS=hardening=+all dpkg-buildflags --get CXXFLAGS)"
+            -DCMAKE_EXE_LINKER_FLAGS="$(DEB_BUILD_MAINT_OPTIONS=hardening=+all dpkg-buildflags --get LDFLAGS)"
             -DCMAKE_MODULE_LINKER_FLAGS="$(DEB_BUILD_MAINT_OPTIONS=hardening=+all dpkg-buildflags --get LDFLAGS)")
     fi
     step "Fcitx 5 addon（CMake，$addon）"
@@ -96,7 +97,7 @@ $(DEB_BUILD_MAINT_OPTIONS=hardening=+all dpkg-buildflags --get CXXFLAGS)"
     fi
     [[ $package == 1 ]] || return 0
 
-    local inputs=$dir/package-inputs binary=$dir/$profile/zhuyintype library=$addon/libzhuyintype.so
+    local inputs=$dir/package-inputs binary=$dir/$profile/zhuyintype library=$addon/libzhuyintype.so ibus=$addon/ibus-engine-zhuyintype
     rm -rf "$inputs" && mkdir -p "$inputs"
     step "套件相依（dpkg-shlibdeps、ELF sonames）"
     command -v dpkg-shlibdeps >/dev/null || fail "找不到 dpkg-shlibdeps（dpkg-dev 套件）"
@@ -104,11 +105,14 @@ $(DEB_BUILD_MAINT_OPTIONS=hardening=+all dpkg-buildflags --get CXXFLAGS)"
     scratch=$(mktemp -d)
     mkdir -p "$scratch/debian"
     printf 'Source: zhuyintype\n\nPackage: zhuyintype\nArchitecture: amd64\n' > "$scratch/debian/control"
-    (cd "$scratch" && dpkg-shlibdeps -O --warnings=0 -e"$binary" -e"$library") \
-        | sed -n 's/^shlibs:Depends=//p' | tr ',' '\n' | sed 's/^ *//; /^$/d' > "$inputs/deb-shlibs.txt"
+    (cd "$scratch" && dpkg-shlibdeps -O --warnings=0 -e"$binary" -e"$library" -e"$ibus") \
+        | sed -n 's/^shlibs:Depends=//p' | tr ',' '\n' | sed 's/^ *//; /^$/d' \
+        | grep -vE '^lib(fcitx5|ibus|glib2)' > "$inputs/deb-shlibs.txt"
+    # The frameworks' own libraries are left out: only Fcitx 5 loads the addon and only IBus starts the engine, and
+    # the package needs one of the two (nfpm.yaml), not both.
     rm -rf "$scratch"
     [[ -s $inputs/deb-shlibs.txt ]] || fail "dpkg-shlibdeps 沒有輸出"
-    rpm_requires "$binary" "$library" > "$inputs/rpm-shlibs.txt"
+    rpm_requires "$binary" "$library" "$ibus" | grep -vE '^lib(Fcitx5|ibus|glib-2|gobject-2|gio-2)' > "$inputs/rpm-shlibs.txt"
     step "Rust 套件授權"
     (cd "$desktop" && python3 scripts/rust-licenses.py "$inputs/Rust-crates.txt") || fail "Rust 套件授權收集失敗"
 }
@@ -231,6 +235,10 @@ stage_linux() {
     install -Dm644 "$addon/zhuyintype-addon.conf" "$stage/usr/share/fcitx5/addon/zhuyintype.conf"
     install -Dm644 "$root/platforms/linux/data/zhuyintype.conf" "$stage/usr/share/fcitx5/inputmethod/zhuyintype.conf"
     install -Dm755 "$packaging/fcitx5-setup" "$stage/usr/lib/zhuyintype/fcitx5-setup"
+    install -Dm755 "$packaging/ibus-setup" "$stage/usr/lib/zhuyintype/ibus-setup"
+    install -Dm755 "$addon/ibus-engine-zhuyintype" "$stage/usr/lib/zhuyintype/ibus-engine-zhuyintype"
+    strip --remove-section=.comment "$stage/usr/lib/zhuyintype/ibus-engine-zhuyintype"
+    install -Dm644 "$addon/zhuyintype-ibus.xml" "$stage/usr/share/ibus/component/zhuyintype.xml"
     install -Dm644 "$packaging/zhuyintype.desktop" "$stage/usr/share/applications/zhuyintype.desktop"
     install -Dm644 "$packaging/autostart.desktop" "$stage/etc/xdg/autostart/zhuyintype.desktop"
     install -Dm644 "$packaging/zhuyintype-update.service" "$stage/usr/lib/systemd/system/zhuyintype-update.service"
@@ -349,13 +357,13 @@ package_linux() {
     local listing path
     if command -v dpkg-deb >/dev/null; then
         listing=$(dpkg-deb -c "$deb" | awk '{print substr($6, 2)}')
-        for path in /usr/bin/zhuyintype /usr/lib/x86_64-linux-gnu/fcitx5/libzhuyintype.so /usr/share/zhuyintype/data/lexicon.bin; do
+        for path in /usr/bin/zhuyintype /usr/lib/x86_64-linux-gnu/fcitx5/libzhuyintype.so /usr/lib/zhuyintype/ibus-engine-zhuyintype /usr/share/ibus/component/zhuyintype.xml /usr/share/zhuyintype/data/lexicon.bin; do
             grep -qx "$path" <<< "$listing" || fail "$(basename "$deb") 缺少 $path"
         done
     fi
     if command -v rpm >/dev/null; then
         listing=$(rpm -qpl "$rpm" 2>/dev/null)
-        for path in /usr/bin/zhuyintype /usr/lib64/fcitx5/libzhuyintype.so /usr/share/zhuyintype/data/lexicon.bin; do
+        for path in /usr/bin/zhuyintype /usr/lib64/fcitx5/libzhuyintype.so /usr/lib/zhuyintype/ibus-engine-zhuyintype /usr/share/ibus/component/zhuyintype.xml /usr/share/zhuyintype/data/lexicon.bin; do
             grep -qx "$path" <<< "$listing" || fail "$(basename "$rpm") 缺少 $path"
         done
     fi

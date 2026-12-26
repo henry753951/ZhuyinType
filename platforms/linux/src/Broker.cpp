@@ -1,7 +1,5 @@
 #include "Broker.h"
 #include "Keys.h"
-#include <fcitx-utils/misc.h>
-#include <fcitx-utils/utf8.h>
 #include <chrono>
 #include <algorithm>
 #include <cerrno>
@@ -10,6 +8,9 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/wait.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <unistd.h>
 
 namespace zhuyintype {
@@ -41,11 +42,11 @@ bool valid(const nlohmann::json &r, int64_t id, const std::string &context) {
     for (const auto *key : {"commit", "preedit"}) {
         if (!r.contains(key) || !r[key].is_string()) return false;
         const auto &s = r[key].get_ref<const std::string &>();
-        if (s.find('\0') != std::string::npos || !fcitx::utf8::validate(s)) return false;
+        if (s.find('\0') != std::string::npos || !validUtf8(s)) return false;
     }
     // A successful host snapshot may omit an empty error message.
     if (r.contains("error") && (!r["error"].is_string() ||
-        !fcitx::utf8::validate(r["error"].get_ref<const std::string &>()))) return false;
+        !validUtf8(r["error"].get_ref<const std::string &>()))) return false;
     return r.contains("cursor") && r["cursor"].is_number_integer() && r["cursor"] >= 0 &&
         r["cursor"] <= maxFrame && cursorBytes(r["preedit"].get_ref<const std::string &>(), r["cursor"].get<size_t>()).has_value();
 }
@@ -65,9 +66,22 @@ void Broker::launchHost() {
     const auto now = Clock::now();
     if (last != Clock::time_point{} && now - last < std::chrono::seconds(3)) return;
     last = now;
-    // startProcess double-forks: the host is not Fcitx's child and keeps running when Fcitx restarts.  A second
-    // launch while the first one is still starting exits on the host's instance lock.
-    fcitx::startProcess({ZT_HOST_EXECUTABLE, "--background"});
+    // Forked twice: the host is not this process's child and keeps running when the input method framework restarts.
+    // A second launch while the first one is still starting exits on the host's instance lock.
+    const pid_t child = fork();
+    if (child == 0) {
+        setsid();
+        if (fork() != 0) _exit(0);
+        const int null = open("/dev/null", O_RDWR);
+        if (null >= 0) for (int fd = 0; fd <= 2; ++fd) dup2(null, fd);
+        signal(SIGPIPE, SIG_DFL);
+        sigset_t none;
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, nullptr);
+        execl(ZT_HOST_EXECUTABLE, ZT_HOST_EXECUTABLE, "--background", static_cast<char *>(nullptr));
+        _exit(127);
+    }
+    if (child > 0) while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {}
 }
 bool Broker::paused() const { return Clock::now() < pausedUntil_; }
 bool Broker::connect() {
