@@ -88,6 +88,12 @@ if(BUILD_TESTING)
         "${ZT_IME_HOST}" "$<TARGET_FILE:fcitx-native-tests>" slow)
     set_tests_properties(fcitx-slow-host PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
 
+    # What the application tests below run in, with Qt or without.
+    find_program(ZT_XVFB_RUN xvfb-run)
+    find_program(ZT_XDOTOOL xdotool)
+    find_program(ZT_XWININFO xwininfo)
+    find_program(ZT_DBUS_RUN_SESSION dbus-run-session)
+
     # Optional real application probe (a Qt Widgets window); the addon itself has no Qt dependency.
     find_package(Qt6 6.8 QUIET COMPONENTS Widgets)
     if(Qt6Widgets_FOUND)
@@ -97,10 +103,6 @@ if(BUILD_TESTING)
         target_link_libraries(fcitx-self-host-probe PRIVATE Qt6::Widgets)
         target_compile_options(fcitx-delivery-probe PRIVATE -Wall -Wextra -Wpedantic -Werror)
         target_compile_options(fcitx-self-host-probe PRIVATE -Wall -Wextra -Wpedantic -Werror)
-        find_program(ZT_XVFB_RUN xvfb-run)
-        find_program(ZT_XDOTOOL xdotool)
-        find_program(ZT_XWININFO xwininfo)
-        find_program(ZT_DBUS_RUN_SESSION dbus-run-session)
         if(ZT_XVFB_RUN AND ZT_XDOTOOL AND ZT_XWININFO AND ZT_DBUS_RUN_SESSION)
             add_test(NAME fcitx-application-delivery COMMAND bash
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/delivery.sh" "${CMAKE_CURRENT_BINARY_DIR}" "${ZT_IME_HOST}")

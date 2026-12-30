@@ -136,9 +136,17 @@ builder_image() {
     hash=$(cat "$packaging/Dockerfile" "$desktop/rust-toolchain.toml" | sha256sum | cut -c1-12)
     image=zhuyintype-$stage:debian13-$hash
     if ! "$runtime" image inspect "$image" >/dev/null 2>&1; then
+        # Where the network is a proxy on this machine (a Claude Code cloud session): the build shares the host's
+        # network to reach it, trusts its certificates and uses HTTPS only.
+        local mirror=${ZT_DEBIAN_MIRROR:-} proxy=() ca=${SSL_CERT_FILE:-}
+        if [[ ${HTTPS_PROXY:-} =~ ^http://(127\.0\.0\.1|localhost): ]]; then
+            mirror=${mirror:-https://deb.debian.org/debian}
+            proxy=(--network host --build-arg "https_proxy=$HTTPS_PROXY")
+            [[ -s $ca ]] && proxy+=(--secret "id=ca,src=$ca")
+        fi
         step "建立映像 $image（第一次需要幾分鐘）" >&2
-        "$runtime" build --target "$stage" --build-arg "RUST_VERSION=$rust" \
-            --build-arg "DEBIAN_MIRROR=${ZT_DEBIAN_MIRROR:-}" -t "$image" "$packaging" >&2 \
+        "$runtime" build --target "$stage" --build-arg "RUST_VERSION=$rust" "${proxy[@]}" \
+            --build-arg "DEBIAN_MIRROR=$mirror" -t "$image" "$packaging" >&2 \
             || fail "建置映像失敗（見上方）"
     fi
     echo "$image"

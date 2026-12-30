@@ -22,7 +22,7 @@ platforms/*  ──讀取──▶  resources/assets.json  ◀──發布──
 |---|---|---|
 | `engine/` | Rust workspace：`zhuyin-core`（引擎核心）、`zhuyin-models`（模型的判斷邏輯與 ONNX Runtime）、`zhuyin-ffi`（C 介面）、`zhuyin-cli`；`parity/` 是兩個建置之間的行為比對 | `engine/README.md`、`engine/DESIGN.md`、`docs/engine/ARCHITECTURE.md`、`docs/engine/MODEL.md` |
 | `platforms/macos/` | InputMethodKit 輸入法、設定介面、Sparkle 更新、建置與發布腳本；`ZhuyinEngine` 是引擎的 Swift 包裝（Core ML 在這裡執行），`EngineBench` 是不含 App 的引擎路徑 | `docs/product/DESIGN.md` |
-| `platforms/desktop/` | Linux／Windows 共用的 GPUI 程式 `zhuyintype`：設定、候選字視窗、設定嚮導與輸入法服務；Windows 的 TSF 文字服務（`crates/zt-tsf`）；建置腳本與 `.deb`／`.rpm`／Windows 安裝程式的打包。只在 GPU 主機上建置（`platforms/desktop/scripts/remote.sh`） | `platforms/desktop/ARCHITECTURE.md`、`platforms/desktop/IPC.md`、`platforms/desktop/packaging/linux/README.md` |
+| `platforms/desktop/` | Linux／Windows 共用的 GPUI 程式 `zhuyintype`：設定、候選字視窗、設定嚮導與輸入法服務；Windows 的 TSF 文字服務（`crates/zt-tsf`）；建置腳本與 `.deb`／`.rpm`／Windows 安裝程式的打包。在雲端、CI 或 GPU 主機上建置（`platforms/desktop/scripts/remote.sh`） | `platforms/desktop/ARCHITECTURE.md`、`platforms/desktop/IPC.md`、`platforms/desktop/packaging/linux/README.md` |
 | `platforms/linux/` | Fcitx5 與 IBus 的按鍵、焦點與文字送出介面 | `platforms/linux/README.md` 與驗證紀錄 |
 | `ml/` | Python 專案（uv）：`src/zhuyintype_ml/` 底下是 `core`（共用核心）、`cli`（`zt` 指令）、`eval`（評測、ZhuyinBench）、`training`（每個模型一個流程）、`data`（資料版本、詞庫建置）、`remote`（GPU 主機） | `ml/README.md`、`ml/CONVENTIONS.md`、`docs/ml/EVALUATION.md` |
 | `ml/eval-sets/` | 納入版本庫的評測集（善解 CC0、日常短句、延遲用句） | `ml/eval-sets/external/shanjie/README.md` |
@@ -57,8 +57,15 @@ platforms/macos/scripts/release.sh            # 發布流程執行的內容（pk
 
 ## 規則
 
-- **評測與訓練在 GPU 主機上執行，不在開發用的 Mac 上執行**。Linux／Windows 版（`platforms/desktop`、`platforms/linux`）也只在 GPU 主機或 CI 上建置。Mac 只做以下幾件事：
-  - 建置 macOS 版；
+- **開發預設在 Claude Code 雲端進行，使用者的 Mac 不編譯任何東西**（硬碟寫入量）：
+  - 雲端工作階段（Ubuntu 24.04，4 核、16 GB 記憶體、30 GB 硬碟）啟動時由 `tools/cloud-setup.sh` 準備好函式庫、工具鏈與 git hooks。
+  - 在雲端建置與測試：引擎（`engine/` 的 `cargo` 指令；真實資料先 `tools/zt data fetch engine`）、Linux 版（`platforms/desktop/scripts/build.sh linux --release --test`，在 Debian 13 映像中建置並跑 Fcitx 5 與 IBus 的打字測試，和 CI 的 `linux-tests` 相同；只改 Rust 時在 `platforms/desktop` 直接用 `cargo`）。不要用 `--native`：Ubuntu 24.04 的 Fcitx 5.1.7 太舊，addon 無法編譯。
+  - 映像的套件來自 `deb.debian.org`，雲端環境的網路設定要允許這個網域；沒有允許時，這個測試留給 `desktop.yml`。
+  - 由 GitHub Actions 執行：macOS 版（`macos.yml`，Swift 只能在 macOS 上編譯）、Windows 版與安裝檔（`desktop.yml`）。開 PR 就會跑；每次都附上建好的 App 與安裝檔，要試用時從該次執行的頁面下載。看不到 CI 結果前，不要說這兩個平台已經建置過。
+  - 雲端連不到 GPU 主機，也不能推送標籤：評測與訓練留給能連到主機的工作階段，發布見下方「從雲端發布」。
+  - 在 Mac 的工作階段中同樣不要執行 `cargo build`、`swift build` 或 `tools/zt build app`，除非使用者要求在這台 Mac 上試；改完推送，由 CI 建置。
+- **評測與訓練在 GPU 主機上執行，不在開發用的 Mac 上執行**。Linux／Windows 版（`platforms/desktop`、`platforms/linux`）也只在雲端、GPU 主機或 CI 上建置。Mac 只做以下幾件事：
+  - 使用者要求時建置 macOS 版；
   - 匯出、編譯 Core ML；
   - 量測延遲與能耗（`tools/zt eval latency`）；
   - 確認遠端結果和 Mac 一致的一次性檢查。
@@ -80,6 +87,7 @@ platforms/macos/scripts/release.sh            # 發布流程執行的內容（pk
   2. 在要發布的分支上執行 `tools/release.sh X.Y.Z`：更新版本號（`Info.plist`、desktop workspace 與 `Cargo.lock`）、跑 Release 的檢查、開 PR、等 PR 的 CI 跑完。發布前要先給使用者確認時，就停在這裡。
   3. `tools/release.sh X.Y.Z --publish`：merge、等 main 的 CI、打標籤 `vX.Y.Z`。Release 使用 main 的 CI 建好的檔案簽章、發布、更新 `appcast.xml` 與 `desktop-update.json`、驗證發布的檔案，並啟動 ZhuyinBench。
   4. 不要手動打標籤或另外重建；任何一步失敗，修正或重跑失敗的 job 後，再執行同一個指令（`tools/README.md`「發布」）。
+  5. **從雲端發布**（或沒有 checkout 時）：提交發布說明，執行 `tools/release.sh X.Y.Z --version` 提交版本號，推送並開 PR。PR 的 CI 通過、使用者同意後合併，再以 `publish.yml` 發布：`gh api repos/henry753951/ZhuyinType/actions/workflows/publish.yml/dispatches -f ref=main -f 'inputs[version]=X.Y.Z'`，或請使用者在 GitHub 的 Actions › Publish › Run workflow 輸入版本。它等 main 的 CI、打標籤並啟動 Release。
 - **資料與模型不放進 git**。新版本用 `tools/zt data pack data-N` 與 `tools/zt data publish data-N` 打包、發布，再提交 `resources/assets.json`。
 - **隱私**：
   - 追蹤的檔案中不放私人主機或金鑰（`.remote.env` 只在本機）；

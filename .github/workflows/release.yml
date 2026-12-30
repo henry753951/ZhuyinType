@@ -17,6 +17,10 @@ on:
         description: 'Dry run: everything but publishing, for the version in Info.plist (the result is an artifact)'
         type: boolean
         default: false
+      new_release:
+        description: 'The first release of this tag (publish.yml): the update feeds and the benchmark as for a pushed tag'
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 
@@ -227,7 +231,7 @@ jobs:
               --notes-file "docs/releases/$TAG.md" dist/release/*
           fi
       - name: Update the appcast on main
-        if: env.DRY_RUN != 'true' && (github.event_name != 'workflow_dispatch' || steps.version.outputs.latest == env.TAG)
+        if: env.DRY_RUN != 'true' && (github.event_name != 'workflow_dispatch' || inputs.new_release || steps.version.outputs.latest == env.TAG)
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -242,7 +246,7 @@ jobs:
           git diff --cached --quiet || git commit -m "Appcast and update feed for $TAG [skip ci]"
           git push origin main
       - name: Start ZhuyinBench on the GPU host
-        if: github.event_name != 'workflow_dispatch'
+        if: env.DRY_RUN != 'true' && (github.event_name != 'workflow_dispatch' || inputs.new_release)
         run: gh workflow run benchmark.yml -f version="$TAG" || echo "Benchmark not started"
 
   # The implicit success() of a job is false when any job before it was skipped (desktop, when main's CI built it),

@@ -2,6 +2,8 @@
 # A release with one command, built and checked once:
 #
 #   tools/release.sh X.Y.Z             # version, checks, pull request, its CI; stops there for a go
+#   tools/release.sh X.Y.Z --version   # only the version commit (step 1); then a pull request, and Actions › Publish
+#                                      # (publish.yml) once it is merged: for a Claude Code cloud session
 #   tools/release.sh X.Y.Z --publish   # the same (whatever is already done is skipped), then merge, main's CI, the
 #                                      # tag, release.yml (publishing and verifying the release) and its result
 #
@@ -19,21 +21,28 @@
 #    (tools/verify-release.py).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-version=${1:?usage: tools/release.sh X.Y.Z [--publish]}
-publish=0
-[[ ${2:-} == --publish ]] && publish=1
+version=${1:?usage: tools/release.sh X.Y.Z [--version | --publish]}
+publish=0 version_only=0
+case ${2:-} in
+  '') ;;
+  --publish) publish=1 ;;
+  --version) version_only=1 ;;
+  *) echo "release.sh: $2? (--version or --publish)" >&2; exit 2 ;;
+esac
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "release.sh: X.Y.Z, not $version" >&2; exit 2; }
 tag=v$version
 repo=${GH_REPO:-henry753951/ZhuyinType}
 export GH_REPO=$repo
 plist=platforms/macos/Resources/Info.plist
 notes=docs/releases/$tag.md
+# macOS and Linux (a cloud session) alike.
+plist_value() { python3 -Ic 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))[sys.argv[2]])' "$plist" "$1"; }
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf '\033[31mrelease.sh: %s\033[0m\n' "$*" >&2; exit 1; }
 desktop_version() { sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' platforms/desktop/Cargo.toml; }
 newer() { [[ $1 != "$2" && $(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1) == "$1" ]]; }
 
-gh auth status >/dev/null 2>&1 || die "gh is not logged in (gh auth login)"
+((version_only)) || gh auth status >/dev/null 2>&1 || die "gh is not logged in (gh auth login)"
 branch=$(git branch --show-current)
 git fetch -q origin main --tags
 
@@ -45,11 +54,11 @@ else
   [[ -n $branch && $branch != main ]] || die "run it on the branch to release, not ${branch:-a detached HEAD}"
   git diff --quiet && git diff --cached --quiet || die "commit or stash the changes first"
   [[ -f $notes ]] && git ls-files --error-unmatch "$notes" >/dev/null 2>&1 || die "commit $notes first"
-  latest=$(gh release view --json tagName --jq .tagName)
+  latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
   newer "$version" "${latest#v}" || die "$version is not newer than the latest release, $latest"
-  current=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$plist")
+  current=$(plist_value CFBundleShortVersionString)
   if [[ $current != "$version" || $(desktop_version) != "$version" ]]; then
-    build=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$plist")
+    build=$(plist_value CFBundleVersion)
     python3 -I - "$plist" platforms/desktop/Cargo.toml platforms/desktop/Cargo.lock "$version" "$(desktop_version)" <<'PY'
 import re, sys
 from pathlib import Path
@@ -79,9 +88,13 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"
   fi
 
   step "The release gate's checks"
-  [[ $(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$plist") == "$version" ]] || die "Info.plist is not $version"
+  [[ $(plist_value CFBundleShortVersionString) == "$version" ]] || die "Info.plist is not $version"
   [[ $(desktop_version) == "$version" ]] || die "platforms/desktop/Cargo.toml is not $version"
   tools/check-public.sh
+  if ((version_only)); then
+    printf '\n\033[32mCommitted.\033[0m  Push the branch and open a pull request; once it is merged: Actions › Publish, version %s.\n' "$version"
+    exit 0
+  fi
 
   step "Pull request"
   git push -q -u origin HEAD

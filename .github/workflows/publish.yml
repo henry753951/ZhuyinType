@@ -1,0 +1,75 @@
+# Publishes the version main holds: tools/release.sh's second half, on GitHub, for where tags cannot be pushed (a Claude
+# Code cloud session) or no checkout is at hand (Actions › Publish › Run workflow, also on a phone).
+#
+# main must already hold the release: docs/releases/vX.Y.Z.md and the version commit (tools/release.sh X.Y.Z --version),
+# merged through a pull request.  This waits for main's CI of that merge (not of the feed and benchmark commits
+# github-actions[bot] pushes after it, which start no CI), tags it and starts release.yml for the tag
+# (a tag pushed with GITHUB_TOKEN starts no workflow by itself), which signs, publishes and verifies it.
+name: Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'The version to publish, as main has it (X.Y.Z)'
+        required: true
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Gate
+        run: |
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "X.Y.Z, not $VERSION"; exit 1; }
+          [ "$GITHUB_REF_NAME" = main ] || { echo "Run it on main, not $GITHUB_REF_NAME"; exit 1; }
+          app=$(python3 -c 'import plistlib; print(plistlib.load(open("platforms/macos/Resources/Info.plist", "rb"))["CFBundleShortVersionString"])')
+          desktop=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' platforms/desktop/Cargo.toml)
+          [ "$app" = "$VERSION" ] && [ "$desktop" = "$VERSION" ] || { echo "main holds $app (macOS) and $desktop (desktop), not $VERSION"; exit 1; }
+          [ -f "docs/releases/v$VERSION.md" ] || { echo "docs/releases/v$VERSION.md is missing"; exit 1; }
+          latest=$(gh release view --json tagName --jq .tagName)
+          [ "$(printf '%s\n%s\n' "$VERSION" "${latest#v}" | sort -V | tail -1)" = "$VERSION" ] && [ "v$VERSION" != "$latest" ] \
+            || { echo "$VERSION is not newer than the latest release, $latest"; exit 1; }
+      - name: The commit to release
+        run: |
+          # What a workflow pushes to main with GITHUB_TOKEN (the update feeds, benchmark results) starts no CI, so the
+          # release is the newest commit before those; they change nothing that is built.
+          commit=$GITHUB_SHA
+          while [ "$(git log -1 --format=%an "$commit")" = 'github-actions[bot]' ]; do commit=$(git rev-parse "$commit^"); done
+          echo "COMMIT=$commit" >> "$GITHUB_ENV"
+          git log -1 --format='Releasing %h %s' "$commit"
+      - name: main's CI of that commit
+        run: |
+          # Every push to main starts ci.yml; ci-run.sh prints nothing when a commit has no run, which is no pass here.
+          run=$(tools/ci-run.sh ci.yml "$COMMIT")
+          [ -n "$run" ] || { echo "main's CI never ran for $COMMIT"; exit 1; }
+          for workflow in engine.yml ml.yml desktop.yml macos.yml; do
+            ZT_CI_APPEAR=0 tools/ci-run.sh "$workflow" "$COMMIT" > /dev/null
+          done
+      - name: Tag it and start the release
+        run: |
+          tag=v$VERSION
+          if at=$(git rev-parse -q --verify "refs/tags/$tag^{commit}"); then
+            [ "$at" = "$COMMIT" ] || { echo "$tag is already on $at"; exit 1; }
+          else
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git tag -a "$tag" -m "ZhuyinType $VERSION" "$COMMIT"
+            git push origin "$tag"
+          fi
+          gh workflow run release.yml --ref "$tag" -f new_release=true
+          echo "Started [release.yml]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/release.yml) for $tag" >> "$GITHUB_STEP_SUMMARY"
