@@ -80,6 +80,25 @@ jobs:
             dist/desktop/SHA256SUMS-linux
           if-no-files-found: error
 
+  # cargo test, and typing through Fcitx 5 and IBus into Qt and GTK programs with the real app (platforms/linux/tests).
+  linux-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ZT_TOOLCHAINS: ${{ github.workspace }}/.cache/toolchains
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cargo cache of the tester image
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            .cache/toolchains
+            platforms/desktop/target/builder-debian13
+          key: desktop-linux-tests-${{ hashFiles('platforms/desktop/Cargo.lock', 'platforms/desktop/rust-toolchain.toml', 'platforms/desktop/packaging/linux/Dockerfile') }}
+          restore-keys: desktop-linux-tests-
+      - run: platforms/desktop/scripts/build.sh linux --release --test
+
   windows:
     runs-on: ubuntu-24.04
     timeout-minutes: 90

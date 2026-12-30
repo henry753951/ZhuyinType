@@ -65,7 +65,12 @@ public:
         preedit_.clear();
         if (broker_.connected() && !context_.empty()) exchange("reset");
     }
-    void cursor(int x, int y, int width, int height) { rect_ = {x, y, std::max(1, width), std::max(1, height)}; }
+    // All zero: the program has not said where its caret is (the host then shows no 中/英 badge rather than one in the
+    // corner of the screen).
+    void cursor(int x, int y, int width, int height) {
+        if (x == 0 && y == 0 && width <= 0 && height <= 0) rect_ = {};
+        else rect_ = {x, y, std::max(1, width), std::max(1, height)};
+    }
     void contentType(guint purpose, guint hints) {
         const bool secure = purpose == IBUS_INPUT_PURPOSE_PASSWORD || purpose == IBUS_INPUT_PURPOSE_PIN;
         const bool isPrivate = (hints & IBUS_INPUT_HINT_PRIVATE) != 0;
@@ -395,7 +400,7 @@ private:
     Broker broker_;
     std::string context_, preedit_, app_;
     std::string shown_; // composition() of the last reply
-    std::array<int, 4> rect_{0, 0, 1, 20};
+    std::array<int, 4> rect_{};
     std::set<guint> pressed_;
     bool focused_ = false, secure_ = false, private_ = false, capsSynced_ = false, activated_ = false, drawsPanel_;
     bool english_ = false, simplified_ = false, learningPaused_ = false, fullWidth_ = true;

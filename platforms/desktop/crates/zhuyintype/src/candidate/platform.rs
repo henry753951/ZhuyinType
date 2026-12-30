@@ -30,6 +30,7 @@ mod x11 {
 
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use x11rb::connection::Connection as _;
+    use x11rb::protocol::randr::ConnectionExt as _;
     use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
     use x11rb::protocol::xproto::{ClipOrdering, ConfigureWindowAux, ConnectionExt as _, Rectangle, StackMode};
     use x11rb::rust_connection::RustConnection;
@@ -102,6 +103,27 @@ mod x11 {
         .is_some()
     }
 
+    /// The monitors, in device pixels.  RandR's list as the server knows it (`GetMonitors`): unlike
+    /// `GetScreenResources` it never probes the hardware, which stops the whole desktop for ~50 ms on some drivers.
+    pub fn monitors() -> Vec<DeviceRect> {
+        with(|connection, screen| {
+            let root = connection.setup().roots.get(screen)?.root;
+            let monitors = connection.randr_get_monitors(root, true).ok()?.reply().ok()?.monitors;
+            Some(
+                monitors
+                    .iter()
+                    .map(|m| DeviceRect {
+                        x: m.x.into(),
+                        y: m.y.into(),
+                        width: m.width.into(),
+                        height: m.height.into(),
+                    })
+                    .collect(),
+            )
+        })
+        .unwrap_or_default()
+    }
+
     /// A compositing manager runs (transparent windows show what is behind them; without one they show black).
     pub fn compositing() -> bool {
         with(|connection, screen| {
@@ -124,6 +146,31 @@ pub fn x11_pixels(window: &Window) -> bool {
         let _ = window;
         false
     }
+}
+
+/// The monitors in device pixels, on X11: GPUI's display there is the whole X screen, every monitor together.  Empty
+/// elsewhere (GPUI's displays are the monitors) and where RandR gives none.
+pub fn x11_monitors(window: &Window) -> Vec<DeviceRect> {
+    #[cfg(target_os = "linux")]
+    {
+        if x11::xid(window).is_some() { x11::monitors() } else { Vec::new() }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        Vec::new()
+    }
+}
+
+/// The one of `monitors` with the point (`x`, `y`) on it, else the nearest (a caret just past an edge, or in the gap
+/// beside a smaller monitor).
+pub fn monitor_at(monitors: &[DeviceRect], x: f64, y: f64) -> Option<DeviceRect> {
+    let outside = |at: f64, start: i32, length: u32| {
+        let (start, end) = (f64::from(start), f64::from(start) + f64::from(length));
+        (start - at).max(at - end).max(0.)
+    };
+    let distance = |m: &DeviceRect| outside(x, m.x, m.width).hypot(outside(y, m.y, m.height));
+    monitors.iter().copied().min_by(|a, b| distance(a).total_cmp(&distance(b)))
 }
 
 /// Moves and sizes `window` (device pixels) without activating it.  False: this platform cannot; reopen it there.
@@ -212,4 +259,24 @@ pub fn transparent_windows() -> bool {
 /// shadow like the system's own menus, so the surface is square and edge to edge with no border of its own.
 pub fn system_frames_popups() -> bool {
     cfg!(windows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_monitor_is_the_carets_own() {
+        // Two monitors side by side, the second lower and smaller.
+        let left = DeviceRect { x: 0, y: 0, width: 1920, height: 1080 };
+        let right = DeviceRect { x: 1920, y: 200, width: 1280, height: 720 };
+        let at = |x, y| monitor_at(&[left, right], x, y);
+        assert_eq!(at(1900., 500.), Some(left));
+        assert_eq!(at(1930., 500.), Some(right));
+        // Beside the smaller monitor, where nothing is shown: the nearest.
+        assert_eq!(at(2600., 1000.), Some(right));
+        assert_eq!(at(2000., 10.), Some(left));
+        assert_eq!(at(-5., -5.), Some(left));
+        assert_eq!(monitor_at(&[], 0., 0.), None);
+    }
 }

@@ -40,7 +40,7 @@
 - **強調色的對比**：反白上的字一律是白色，和反白至少 4.5:1（WCAG 2 的相對亮度）。強調色不夠深時，淺色與深色視窗都逐步加深（每步 8%，最多 6 步），仍不夠就改用 ZhuyinType 藍（#4257D8）。反白靠底色和白字一起和其他列區分，所以只在高對比時要求反白和視窗背景至少 3:1（高對比另有外框）。下方開著的開關底色是淡淡的強調色；設定視窗的連結與焦點外框用調整到和背景 4.5:1 的強調色。
 - **設定視窗**：「跟隨系統」時開關、焦點外框、連結與到達提示也用系統強調色（同樣調整到看得清楚）。
 - **「ZhuyinType 藍」**或系統沒有強調色時，候選字視窗維持原本的中性灰反白，設定視窗的強調色是 ZhuyinType 藍。
-- **跟著系統改變**：TSF DLL 在候選字視窗收到 `WM_SETTINGCHANGE`、`WM_SYSCOLORCHANGE`、`WM_THEMECHANGED` 或 `WM_DWMCOLORIZATIONCOLORCHANGED` 時重新讀取並重畫，所以改 Windows 的強調色或高對比時，開著的清單立即換色。Linux 每 3 秒讀一次（`zt_core::system_look`），改變時重畫所有視窗。設定視窗在 Windows 上讀登錄檔的 `AccentColor` 與 `Control Panel\Accessibility\HighContrast`（設定預覽用）。
+- **跟著系統改變**：TSF DLL 在候選字視窗收到 `WM_SETTINGCHANGE`、`WM_SYSCOLORCHANGE`、`WM_THEMECHANGED` 或 `WM_DWMCOLORIZATIONCOLORCHANGED` 時重新讀取並重畫，所以改 Windows 的強調色或高對比時，開著的清單立即換色。Linux 每 30 秒讀一次（`zt_core::system_look`；每次要執行幾個外部程式，不宜更頻繁），改變時重畫所有視窗。設定視窗在 Windows 上讀登錄檔的 `AccentColor` 與 `Control Panel\Accessibility\HighContrast`（設定預覽用）。
 - **螢幕報讀**：
   - Windows：候選字視窗與中英提示各有一個 UI Automation provider（`WM_GETOBJECT`），清單的類型是 List、名稱是反白的候選字，提示是 Text。有用戶端在聽時（`UiaClientsAreListening`）發出通知事件：開啟清單「ㄋㄧˇ，候選字清單，共 21 個，3 頁，候選字 1，你」、翻頁「第 2 頁，共 3 頁，候選字 1，……」、移動反白「候選字 2，妳」、新的提示，以及中英切換「中文」「英文」與「全形標點」「半形標點」。UI Automation 的程式庫只在有用戶端要求或螢幕報讀程式執行時才載入，沒有螢幕報讀時每次更新只多一次檢查。
   - Linux：GPUI 沒有 AT-SPI 介面，所以 ZhuyinType 自己的候選字視窗不能被報讀。偵測到螢幕報讀程式（AT-SPI 的 `org.a11y.Status` `ScreenReaderEnabled`，或 GNOME 的 `screen-reader-enabled`）時，改由 Fcitx 5 顯示清單（和 Wayland 工作階段相同），它的清單可以被 Orca 讀出。
