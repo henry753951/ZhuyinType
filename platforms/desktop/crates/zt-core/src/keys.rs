@@ -137,6 +137,14 @@ impl Key {
         input(self.code, self.modifiers)
     }
 
+    /// The number on the numeric keypad's 1–9 (Num Lock on, nothing else held).
+    #[must_use]
+    pub fn keypad_number(&self) -> Option<usize> {
+        let digit = i32::from(b'1')..=i32::from(b'9');
+        (self.modifiers == modifier::KEYPAD && digit.contains(&self.code))
+            .then(|| (self.code - i32::from(b'0')) as usize)
+    }
+
     /// The key with Backtab as Shift+Tab, Enter as Return and the keypad flag dropped (how bindings compare keys).
     #[must_use]
     pub fn canonical(&self) -> (i32, u32) {
@@ -173,7 +181,8 @@ pub fn canonical(code: i32, modifiers: u32) -> (i32, u32) {
 #[must_use]
 pub fn input(code: i32, modifiers: u32) -> Option<KeyInput> {
     // Like macOS, let the application type the numeric keypad's digits, decimal separator and operators.
-    // Dropping KEYPAD first would turn them into readings, tone marks or candidate selection keys.
+    // Dropping KEYPAD first would turn them into readings or tone marks.  With a candidate list open its 1–9 pick a
+    // row, before this (`InputController::press`).
     if modifiers & modifier::META != 0 || (modifiers & modifier::KEYPAD != 0 && (0x21..=0x7e).contains(&code)) {
         return None;
     }

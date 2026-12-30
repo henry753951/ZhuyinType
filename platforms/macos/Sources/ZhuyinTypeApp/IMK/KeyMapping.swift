@@ -12,6 +12,13 @@ enum KeyMapping {
         46: "m", 47: ".", 50: "`",
     ]
 
+    /// The number on the numeric keypad's 1–9.  They type in the app, except where they pick: from an open candidate
+    /// list and from the symbol picker's highlighted row.
+    static func keypadNumber(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Int? {
+        guard modifiers.isDisjoint(with: [.command, .control, .option, .shift]) else { return nil }
+        return [83: 1, 84: 2, 85: 3, 86: 4, 87: 5, 88: 6, 89: 7, 91: 8, 92: 9][keyCode]
+    }
+
     /// The upper character printed on each key of the US layout.
     static let shifted: [Character: Character] = Dictionary(uniqueKeysWithValues:
         zip(Array("1234567890-=[]\\;',./`"), Array("!@#$%^&*()_+{}|:\"<>?~")))

@@ -79,7 +79,7 @@ fn number_row_commits_once_in_chinese_mode() {
 }
 
 #[test]
-fn keypad_text_passes_through_without_selecting_a_candidate() {
+fn keypad_text_belongs_to_the_application_without_a_list() {
     let mut f = Fixture::new();
     for c in "0123456789.,+-*/=".chars() {
         assert!(!f.press(c as i32, modifier::KEYPAD));
@@ -87,12 +87,36 @@ fn keypad_text_passes_through_without_selecting_a_candidate() {
     }
     assert!(f.commits().is_empty());
     f.type_keys("su3cl3");
-    assert!(f.press(code::DOWN, 0));
-    assert!(f.input.presentation().has_list());
     let visible = f.composition();
     assert!(!f.press('2' as i32, modifier::KEYPAD));
     assert_eq!(f.commits(), [visible]);
     assert!(!f.input.session().composing());
+}
+
+#[test]
+fn the_keypad_picks_from_an_open_list_whatever_the_selection_keys() {
+    for keys in ["123456789", "asdfghjkl"] {
+        let mut f = Fixture::new();
+        f.settings.set("selectionKeys", Value::from(keys)).unwrap();
+        f.type_keys("su3");
+        assert!(f.press(code::DOWN, 0));
+        let list = f.input.presentation();
+        assert!(list.has_list() && list.rows.len() >= 2, "{keys}");
+        let wanted = list.rows[1].text.clone();
+        assert_ne!(wanted, f.composition());
+        // Past the last row: nothing happens, and no digit reaches the application.
+        let rows = f.input.presentation().rows.len();
+        if rows < 9 {
+            assert!(f.press('9' as i32, modifier::KEYPAD));
+            assert!(f.input.presentation().has_list());
+        }
+        assert!(f.press('2' as i32, modifier::KEYPAD), "{keys}");
+        assert_eq!(f.composition(), wanted, "{keys}");
+        assert!(!f.input.presentation().has_list() && f.commits().is_empty());
+        // The list is closed: the keypad types again.
+        assert!(!f.press('2' as i32, modifier::KEYPAD));
+        assert_eq!(f.commits(), [wanted]);
+    }
 }
 
 #[test]

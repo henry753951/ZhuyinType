@@ -234,6 +234,11 @@ final class ControllerCore {
             breakContext()
             return false
         }
+        // The numeric keypad picks from an open list, as the row's own 選字鍵 does (learned and counted the same).
+        if let row = keypadRow(keyCode: keyCode, modifiers: modifiers) {
+            if let key = row.key { handle(.char(key), time: time) }
+            return true
+        }
         if let shortcut = Shortcut(keyCode: keyCode, modifiers: modifiers), let command = shortcuts[shortcut] {
             if let action = command.candidateAction { return wordAction(action) }
             if command == .addSelectedText { return addSelectedText() }
@@ -251,6 +256,17 @@ final class ControllerCore {
             return false
         }
         return handle(key, time: time)
+    }
+
+    /// What the keypad's 1–9 pick from the open list, whatever the 選字鍵 are; `key` is nil past the page's last row.
+    /// Nil: no list to pick from, the digit is the app's.
+    func keypadRow(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> (key: Character?, index: Int)? {
+        guard let number = KeyMapping.keypadNumber(keyCode: keyCode, modifiers: modifiers),
+              let list = composer.presentation.candidates, !list.passive, !list.items.isEmpty else { return nil }
+        let index = list.page * list.pageSize + number - 1
+        let keys = composer.options.selectionKeys
+        let exists = number <= list.pageSize && list.items.indices.contains(index) && keys.indices.contains(number - 1)
+        return (exists ? keys[number - 1] : nil, index)
     }
 
     @discardableResult

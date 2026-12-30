@@ -314,6 +314,7 @@ final class PracticeSession {
         if let shortcut = Shortcut(keyCode: keyCode, modifiers: modifiers), let command = core?.shortcuts[shortcut] {
             return command.input
         }
+        if let row = core?.keypadRow(keyCode: keyCode, modifiers: modifiers) { return row.key.map { .char($0) } }
         return KeyMapping.input(keyCode: keyCode, modifiers: modifiers)
     }
 
