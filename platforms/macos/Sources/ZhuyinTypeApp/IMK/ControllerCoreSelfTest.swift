@@ -479,17 +479,35 @@ enum ControllerCoreSelfTest {
                 try expect(client.inserts == [visible], "pass-through key \(key): visible=\(visible), inserted=\(client.inserts)")
             }
         }
-        test("numeric keypad commits the visible text without taking a candidate number") {
+        test("numeric keypad types in the app without a list") {
             let (core, client) = session()
             type("su3cl3", into: core)
-            try expect(core.keyDown(keyCode: 125, modifiers: []) && core.composer.presentation.candidates != nil,
-                       "candidate list did not open")
             let visible = core.composer.presentation.text
             try expect(!core.keyDown(keyCode: 84, modifiers: .numericPad), "keypad 2 was consumed")
             try expect(client.inserts == [visible] && !core.composer.isComposing, "keypad changed the visible text")
             try expect(!core.keyDown(keyCode: 65, modifiers: .numericPad), "keypad decimal was consumed")
             try expect(!core.keyDown(keyCode: 82, modifiers: .numericPad), "keypad 0 was consumed")
             try expect(client.inserts == [visible], "keypad committed twice")
+        }
+        test("numeric keypad picks from an open list, whatever the selection keys") {
+            for keys in ["123456789", "asdfghjkl", "12345"] {
+                let (core, client) = session()
+                core.composer.options.selectionKeys = Array(keys)
+                type("su3", into: core)
+                try expect(core.keyDown(keyCode: 125, modifiers: []), "↓ was not handled")
+                guard let list = core.composer.presentation.candidates, list.items.count > 1 else {
+                    throw Failure(description: "\(keys): candidate list did not open")
+                }
+                let wanted = list.items[1].text
+                if list.items.count < 9 || keys.count < 9 {
+                    try expect(core.keyDown(keyCode: 92, modifiers: .numericPad), "\(keys): 9 past the page reached the app")
+                    try expect(core.composer.presentation.candidates != nil && client.inserts.isEmpty, "\(keys): 9 changed something")
+                }
+                try expect(core.keyDown(keyCode: 84, modifiers: .numericPad), "\(keys): keypad 2 reached the app")
+                try expect(core.composer.presentation.text == wanted && core.composer.presentation.candidates == nil,
+                           "\(keys): \(core.composer.presentation.text), not \(wanted)")
+                try expect(client.inserts.isEmpty, "\(keys): the pick was sent")
+            }
         }
         test("a composition continues the app's text before the insertion point") {
             let (fresh, _) = session()

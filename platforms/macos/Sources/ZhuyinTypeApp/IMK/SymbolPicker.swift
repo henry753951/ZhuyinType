@@ -174,7 +174,9 @@ final class SymbolPicker {
         case (49, .grid):
             return highlighted.map { .insert($0.text) } ?? .handled
         default:
-            guard let character = KeyMapping.printable[keyCode] else { return .handled }
+            let keypad = KeyMapping.keypadNumber(keyCode: keyCode, modifiers: modifiers)
+            guard let character = KeyMapping.printable[keyCode] ?? keypad.map({ Character(String($0)) }) else { return .handled }
+            if focus == .search, keypad != nil { return .handled }
             if focus == .grid, !shift, let digit = character.wholeNumberValue, digit > 0 {
                 let index = highlightedRow * Self.columns + digit - 1
                 return items.indices.contains(index) ? .insert(items[index].text) : .handled

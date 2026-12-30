@@ -315,6 +315,9 @@ impl PracticeSession {
         if !before.has_list() {
             return None;
         }
+        if let Some(row) = before.keypad_row(key) {
+            return before.rows.get(row).map(|row| row.index);
+        }
         match key.input()? {
             zhuyin_core::api::KeyInput::Enter => before.selection,
             zhuyin_core::api::KeyInput::Char(c) => before.rows.iter().find(|row| row.key == Some(c)).map(|r| r.index),

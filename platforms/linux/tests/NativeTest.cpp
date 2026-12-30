@@ -181,11 +181,17 @@ int main(int argc, char **argv) {
             CHECK(c.preedit() == "ㄇㄣㄛ");
             CHECK(key(c,FcitxKey_Return));
             CHECK(c.commits.size() == 3 && c.commits.back() == "ㄇㄣㄛ");
-            // The keypad sends the visible text first, then leaves the original key to the app.
+            // The keypad picks from the open list, too.
             type(c,"api");
             CHECK(key(c,FcitxKey_Down));
+            const auto rows = c.inputPanel().candidateList();
+            CHECK(rows && rows->size() >= 2);
+            const auto second = rows->candidate(1).text().toString();
+            CHECK(key(c,FcitxKey_KP_2));
+            CHECK(c.preedit() == second && c.commits.size() == 3);
+            // With no list it sends the visible text first, then leaves the original key to the app.
             const auto visible = c.preedit();
-            CHECK(!visible.empty() && c.inputPanel().candidateList());
+            CHECK(!visible.empty() && !c.inputPanel().candidateList());
             CHECK(!key(c,FcitxKey_KP_2));
             CHECK(c.commits.size() == 4 && c.commits.back() == visible);
             CHECK(c.preedit().empty() && !c.inputPanel().candidateList());

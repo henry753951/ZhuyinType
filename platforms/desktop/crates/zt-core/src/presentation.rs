@@ -201,6 +201,14 @@ impl Presentation {
         self.count > 0
     }
 
+    /// The row (0-based, on this page) the numeric keypad's 1–9 pick while a list is open, whatever the 選字鍵 are; it
+    /// may be past the page's last row.  `None`: no list to pick from, the digit is the application's.
+    #[must_use]
+    pub fn keypad_row(&self, key: &crate::keys::Key) -> Option<usize> {
+        let number = key.keypad_number()?;
+        (self.has_list() && self.selection.is_some()).then(|| number - 1)
+    }
+
     /// A 聯想詞 list is shown but not entered: every key but ↓ closes it and does what it does with no list.
     #[must_use]
     pub fn passive_suggestions(&self) -> bool {

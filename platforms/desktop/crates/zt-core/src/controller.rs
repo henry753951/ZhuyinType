@@ -609,6 +609,13 @@ impl InputController {
         {
             return self.undo_word_action();
         }
+        // The numeric keypad picks from an open list, as the row's own 選字鍵 does (learned and counted the same).
+        if let Some(row) = self.session.presentation().keypad_row(key) {
+            if let Some(c) = self.session.presentation().rows.get(row).and_then(|row| row.key) {
+                self.engine_input(KeyInput::Char(c), time);
+            }
+            return true;
+        }
         if let Some(command) = command {
             if self.shortcuts.is_enabled(command.id) {
                 return self.dispatch(command.id, command.action, key, time);
