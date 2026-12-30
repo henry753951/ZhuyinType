@@ -4,9 +4,12 @@
 #
 #   tools/cloud-setup.sh           # what a new session needs; a second or two when it is there already
 #
-# Installs the libraries platforms/desktop/packaging/linux/Dockerfile names, from Ubuntu, so the app and the addon build
-# natively (`platforms/desktop/scripts/build.sh linux --native`), the pinned Rust toolchain and the git hooks.  Engine
-# data is not downloaded here: `tools/zt data fetch engine` when a task needs it (AGENTS.md 「雲端」).
+# Installs the libraries platforms/desktop/packaging/linux/Dockerfile names, from Ubuntu, so cargo builds, lints and tests
+# platforms/desktop here, the pinned Rust toolchain, the ONNX Runtime SDK and the git hooks, and starts Docker.  The
+# Fcitx 5 addon needs a newer Fcitx than Ubuntu 24.04's 5.1.7: the whole Linux build and its typing tests run in the
+# Debian 13 image (`platforms/desktop/scripts/build.sh linux --release --test`, without --native), whose packages come
+# from deb.debian.org, a host the environment's network settings must allow.  Engine data is not downloaded here:
+# `tools/zt data fetch engine` when a task needs it (AGENTS.md 「雲端」).
 set -euo pipefail
 [[ ${CLAUDE_CODE_REMOTE:-} == true ]] || exit 0
 cd "$(dirname "$0")/.."
@@ -49,6 +52,20 @@ for directory in engine platforms/desktop; do
     || echo "cloud-setup.sh: rustup could not install the toolchain of $directory"
 done
 command -v uv > /dev/null || echo "cloud-setup.sh: uv is missing (tools/zt needs it)"
-tools/zt setup > /dev/null 2>&1 || git config core.hooksPath tools/git-hooks
+# The Python environment, the git hooks and the ONNX Runtime SDK zhuyin-cli links (~/opt, 23 MB).
+if ! setup=$(tools/zt setup --install-onnxruntime 2>&1); then
+  echo "cloud-setup.sh: tools/zt setup failed:"
+  tail -5 <<< "$setup"
+  git config core.hooksPath tools/git-hooks
+fi
+
+# Docker is installed but not running.  In a session of its own, so it outlives this hook.
+if command -v dockerd > /dev/null && ! docker info > /dev/null 2>&1; then
+  sudo=()
+  if [[ $(id -u) != 0 ]]; then sudo=(sudo); fi
+  "${sudo[@]}" setsid nohup dockerd > "${TMPDIR:-/tmp}/dockerd.log" 2>&1 < /dev/null &
+  for _ in {1..20}; do docker info > /dev/null 2>&1 && break; sleep 0.5; done
+  docker info > /dev/null 2>&1 || echo "cloud-setup.sh: dockerd did not start (${TMPDIR:-/tmp}/dockerd.log)"
+fi
 
 echo "ZhuyinType cloud session: the engine and the Linux app build and test here; macOS, Windows, packages and releases on GitHub Actions (AGENTS.md 「雲端」)."

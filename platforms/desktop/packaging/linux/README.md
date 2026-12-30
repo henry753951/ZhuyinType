@@ -115,7 +115,7 @@ platforms/desktop/scripts/remote.sh --fetch zhuyintype/work/desktop-<checkout>/d
 3. 整理套件內容到 `<target>/builder-debian13/package-stage`，以 ImageMagick 產生圖示。
 4. 把 `nfpm.yaml` 的 `# @shlibs@` 換成算出的相依、`# @licenses@` 換成每個授權檔，寫出 `changelog.yml`（nfpm 依它產生 deb 的 `changelog.Debian.gz` 與 rpm 的 `%changelog`），以 nfpm 產生 `dist/desktop/zhuyintype_<版本>_amd64.deb`、`zhuyintype-<版本>.x86_64.rpm` 與 `SHA256SUMS-linux`，並確認兩個套件都含執行檔、addon 與詞庫。addon 以發行版的強化旗標編譯（`dpkg-buildflags`，hardening=+all）。
 
-nfpm 的版本與 SHA-256 固定在 `build.sh`，第一次使用時下載到 `~/zhuyintype/toolchains`（`ZT_TOOLCHAINS`）；建置映像的 cargo 快取也在那裡。版本號取自 `platforms/desktop/Cargo.toml`。建置映像第一次建立時下載 Debian 套件，主機離 `deb.debian.org` 較遠時可加 `ZT_DEBIAN_MIRROR=http://free.nchc.org.tw/debian`。
+nfpm 的版本與 SHA-256 固定在 `build.sh`，第一次使用時下載到 `~/zhuyintype/toolchains`（`ZT_TOOLCHAINS`）；建置映像的 cargo 快取也在那裡。版本號取自 `platforms/desktop/Cargo.toml`。建置映像第一次建立時下載 Debian 套件，主機離 `deb.debian.org` 較遠時可加 `ZT_DEBIAN_MIRROR=http://free.nchc.org.tw/debian`。`HTTPS_PROXY` 指向本機的代理時（Claude Code 雲端），`build.sh` 讓映像的建立經過代理並改用 HTTPS。
 
 ## 驗證
 
