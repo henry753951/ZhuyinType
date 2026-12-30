@@ -10,7 +10,7 @@
 //! - **Windows**: `HKCU\Software\Microsoft\Windows\DWM` `AccentColor`; high contrast from `HKCU\Control Panel\
 //!   Accessibility\HighContrast` `Flags` with the theme's colours from `HKCU\Control Panel\Colors`.
 //!
-//! [`watch`] reads it every few seconds and calls back when it changes.
+//! [`watch`] reads it now and then and calls back when it changes.
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -34,6 +34,10 @@ struct State {
     colors: Option<SystemColors>,
     screen_reader: bool,
 }
+
+/// How often [`watch`] reads.  On Linux a read runs `gdbus` and `gsettings` (up to seven programs), all day long and
+/// also while nobody types; on Windows it is a few registry values.
+const INTERVAL: Duration = Duration::from_secs(if cfg!(target_os = "linux") { 30 } else { 3 });
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
@@ -75,7 +79,7 @@ pub fn watch(changed: impl Fn() + Send + 'static) {
             if before.is_some_and(|before| before != now) {
                 changed();
             }
-            std::thread::sleep(Duration::from_secs(3));
+            std::thread::sleep(INTERVAL);
         }
     });
     if let Err(error) = spawned {

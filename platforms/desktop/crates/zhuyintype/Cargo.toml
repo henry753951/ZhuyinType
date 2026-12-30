@@ -27,7 +27,7 @@ raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Moving, showing and hiding the override-redirect candidate window on X11 (GPUI only resizes windows).
-x11rb = { version = "0.13", features = ["shape"] }
+x11rb = { version = "0.13", features = ["randr", "shape"] }
 
 # Window behaviour GPUI lacks on Windows (src/platform/windows.rs).
 [target.'cfg(windows)'.dependencies]
