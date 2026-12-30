@@ -55,14 +55,13 @@ jobs:
             platforms/macos/scripts/check-offline-models.swift -o "$RUNNER_TEMP/check-offline-models"
           "$RUNNER_TEMP/check-offline-models"
           platforms/macos/scripts/core-update.sh
-      - name: Keep the app for the release
-        if: github.event_name == 'push'
+      # main's for the release; a pull request's or a manual run's to try it (gh run download, or the run's page).
+      - name: Keep the app
         run: ditto -c -k --sequesterRsrc --keepParent dist/ZhuyinType.app dist/ZhuyinType.app.zip
-      - if: github.event_name == 'push'
-        uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v6
         with:
           name: zhuyintype-macos-app
           path: dist/ZhuyinType.app.zip
           compression-level: 0
-          retention-days: 30
+          retention-days: ${{ github.event_name == 'push' && 30 || 7 }}
           if-no-files-found: error

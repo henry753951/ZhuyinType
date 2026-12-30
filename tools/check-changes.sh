@@ -11,7 +11,8 @@
 #   engine/**.rs      cargo fmt --check; push: cargo clippy -D warnings (with and without the onnx feature), cargo doc
 #   platforms/desktop cargo fmt --check; push: clippy -D warnings for Linux and Windows (x64, x86)
 #   Rust lint compiles, so on a push it runs on the GPU host when .remote.env names one (platforms/desktop/scripts/
-#   remote.sh), otherwise here; the desktop app is never compiled on a Mac.
+#   remote.sh), otherwise here; the desktop app is never compiled on a Mac.  Where cargo-xwin is missing (a Claude Code
+#   cloud session) the Windows half is left to CI.
 #   *.py, pyproject   ruff check and ruff format --check; push: mypy and the Python tests (zt check all)
 #   *.swift           swift-format lint with platforms/macos/.swift-format (rules only, see that file)
 #   platforms/linux   clang-format --dry-run when a .clang-format exists
@@ -75,6 +76,7 @@ if has '^platforms/desktop/.*\.(rs|toml)$|^platforms/desktop/Cargo\.lock$|^engin
       run "desktop clippy" in_rust platforms/desktop '
         export XWIN_ARCH=x86,x86_64
         cargo clippy -q --workspace --all-targets --locked -- -D warnings
+        if ! command -v cargo-xwin >/dev/null; then echo "（沒有 cargo-xwin，Windows 的 clippy 由 CI 執行）"; exit 0; fi
         cargo xwin clippy -q -p zt-core -p zhuyintype -p zt-tsf --locked --target x86_64-pc-windows-msvc -- -D warnings
         cargo xwin clippy -q -p zt-tsf --locked --target i686-pc-windows-msvc -- -D warnings'
     else
