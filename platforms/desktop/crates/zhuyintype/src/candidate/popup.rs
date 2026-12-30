@@ -175,7 +175,10 @@ fn show_settings(place: Option<&'static str>, cx: &mut App) {
 }
 
 /// The visible area of the screen with `caret` on it (logical pixels).
-pub(super) fn screen_at(caret: Rect, cx: &App) -> Rect {
+pub(super) fn screen_at(caret: Rect, cx: &mut App) -> Rect {
+    if let Some(monitor) = x11_monitor_at(caret, cx) {
+        return monitor;
+    }
     let to_rect = |bounds: Bounds<Pixels>| {
         Rect::new(
             f64::from(f32::from(bounds.origin.x)),
@@ -193,6 +196,24 @@ pub(super) fn screen_at(caret: Rect, cx: &App) -> Rect {
         .map(|(_, visible)| visible)
         .or_else(|| cx.primary_display().map(|display| to_rect(display.visible_bounds())))
         .unwrap_or(Rect::new(0., 0., 1440., 900.))
+}
+
+/// X11: the monitor with `caret` on it.  GPUI knows only the whole X screen there, so with two monitors the window
+/// could lie across both, or below the smaller one where nothing is shown.
+fn x11_monitor_at(caret: Rect, cx: &mut App) -> Option<Rect> {
+    // Only the window there is (`prewarm` opens it on X11): none is opened here for Windows or Wayland.
+    let handle = popups(cx).candidate?;
+    let (monitors, scale) =
+        handle.update(cx, |_, window, _| (platform::x11_monitors(window), f64::from(window.scale_factor()))).ok()?;
+    let scale = if scale > 0. { scale } else { 1. };
+    let (x, y) = ((caret.x + caret.width / 2.) * scale, (caret.y + caret.height / 2.) * scale);
+    let monitor = platform::monitor_at(&monitors, x, y)?;
+    Some(Rect::new(
+        f64::from(monitor.x) / scale,
+        f64::from(monitor.y) / scale,
+        f64::from(monitor.width) / scale,
+        f64::from(monitor.height) / scale,
+    ))
 }
 
 pub(super) fn options(bounds: Bounds<Pixels>, transparent: bool) -> WindowOptions {

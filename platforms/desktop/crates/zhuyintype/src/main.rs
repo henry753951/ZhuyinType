@@ -163,15 +163,20 @@ fn main() {
         });
     }
     // GPUI connects to the input method (XIM, the Wayland text-input) once, when it starts; at login autostart may
-    // run before Fcitx 5 is up, and the app's own fields would then go without it for the session.  Adding ZhuyinType
+    // run before Fcitx 5 or IBus is up, and the app's own fields would then go without it for the session.  Adding ZhuyinType
     // to Fcitx's input methods waits as well: a profile edited while Fcitx starts is lost when it saves its own (IBus:
     // `register` waits off this thread).
     #[cfg(target_os = "linux")]
     if args.background {
-        wait_for_fcitx(std::time::Duration::from_secs(15));
+        wait_for_xim_server();
     }
+    // Only the user's own copy: one with an endpoint of its own (tests) leaves their input method list, and their
+    // running IBus, alone.
     #[cfg(target_os = "linux")]
-    if service.is_some() && !args.no_broker {
+    let own_endpoint =
+        args.endpoint.is_some() || std::env::var_os("ZT_IME_SOCKET").is_some_and(|socket| !socket.is_empty());
+    #[cfg(target_os = "linux")]
+    if service.is_some() && !args.no_broker && !own_endpoint {
         let limit = std::time::Duration::from_secs(if args.background { 60 } else { 0 });
         std::thread::spawn(move || platform::linux::register(limit));
     }
@@ -366,19 +371,28 @@ fn system_update() -> i32 {
     }
 }
 
-/// Waits until an `fcitx5` process runs, at most `limit`; returns at once when Fcitx 5 is not the input method.
+/// Waits until the input method the session's variables name can take this app's own fields (XIM): Fcitx 5 at most 15
+/// seconds; IBus's XIM server at most 5, and only on X11 (a Wayland session starts it when an X program needs it).
+/// Returns at once when neither is named.  The service already runs meanwhile: typing elsewhere does not wait.
 #[cfg(target_os = "linux")]
-fn wait_for_fcitx(limit: std::time::Duration) {
-    let wanted = ["XMODIFIERS", "GTK_IM_MODULE", "QT_IM_MODULE"]
-        .iter()
-        .any(|name| std::env::var(name).is_ok_and(|value| value.contains("fcitx")));
-    if !wanted {
+fn wait_for_xim_server() {
+    let named = |framework: &str| {
+        ["XMODIFIERS", "GTK_IM_MODULE", "QT_IM_MODULE"]
+            .iter()
+            .any(|name| std::env::var(name).is_ok_and(|value| value.contains(framework)))
+    };
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|display| !display.is_empty());
+    let (process, limit) = if named("fcitx") {
+        ("fcitx5", std::time::Duration::from_secs(15))
+    } else if named("ibus") && !wayland {
+        ("ibus-x11", std::time::Duration::from_secs(5))
+    } else {
         return;
-    }
+    };
     let running =
         || {
             std::fs::read_dir("/proc").into_iter().flatten().flatten().any(|entry| {
-                std::fs::read_to_string(entry.path().join("comm")).is_ok_and(|name| name.trim() == "fcitx5")
+                std::fs::read_to_string(entry.path().join("comm")).is_ok_and(|name| name.trim() == process)
             })
         };
     let start = std::time::Instant::now();
